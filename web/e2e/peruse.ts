@@ -49,11 +49,11 @@ export const STREAM_END = sse('[DONE]')
 const DEFAULT_ANSWER = [textDelta('这是回答的第一段。'), textDelta('第二段。'), STREAM_END]
 
 async function startPeruse(configPath: string): Promise<RunningPeruse> {
-  const child = spawn(
-    PERUSE_EXE,
-    ['--port', '0', '--no-open', '--config', configPath],
-    { cwd: REPO_ROOT },
-  )
+  const child = spawn(PERUSE_EXE, ['--port', '0', '--no-open', '--config', configPath], {
+    cwd: REPO_ROOT,
+    // 开发机上若设了代理，不要让 peruse 访问本机假上游时也绕道代理。
+    env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' },
+  })
   const url = await startedUrl(child)
   return { url, stop: () => child.kill() }
 }

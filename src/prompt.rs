@@ -239,4 +239,24 @@ mod tests {
             "【焦点】选中的是第 2 行。\n【问题】这行？"
         );
     }
+
+    #[test]
+    fn request_is_deserialized_from_the_shape_the_frontend_sends() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"history":[],"turn":{"question":"这行？","focus":{"kind":"selection","startLine":12,"endLine":18}}}"#,
+        )
+        .unwrap();
+
+        assert!(request.history.is_empty());
+        assert_eq!(request.turn.question, "这行？");
+        assert_eq!(
+            request.turn.focus,
+            Some(Focus::Selection {
+                start_line: 12,
+                end_line: 18,
+            })
+        );
+        assert!(request.turn.code.is_none());
+        assert!(request.turn.answer.is_none());
+    }
 }

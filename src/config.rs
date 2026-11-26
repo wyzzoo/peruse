@@ -3,12 +3,23 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 /// 模型服务配置。服务端持有，`api_key` 永不下发给前端。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct LlmConfig {
     /// OpenAI 兼容接口的基地址，不带末尾斜杠。
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+}
+
+/// 手写 Debug 把 key 打码：这个类型以后可能被顺手 `{:?}` 进终端或日志。
+impl std::fmt::Debug for LlmConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LlmConfig")
+            .field("base_url", &self.base_url)
+            .field("api_key", &"***")
+            .field("model", &self.model)
+            .finish()
+    }
 }
 
 pub const DEFAULT_BASE_URL: &str = "https://open.bigmodel.cn/api/paas/v4";
@@ -108,5 +119,15 @@ mod tests {
         let error = parse_config("[llm\n").unwrap_err();
 
         assert!(error.starts_with("配置文件不是合法的 TOML"), "{error}");
+    }
+
+    #[test]
+    fn debug_output_masks_the_api_key() {
+        let config = parse_config("[llm]\napi_key = \"top-secret\"\n").unwrap();
+
+        let rendered = format!("{config:?}");
+
+        assert!(!rendered.contains("top-secret"), "{rendered}");
+        assert!(rendered.contains(DEFAULT_MODEL), "{rendered}");
     }
 }

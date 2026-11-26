@@ -110,7 +110,11 @@ test('没配置模型时提问，得到明确的指引', async ({ page, unconfig
   await page.getByTestId('question-input').fill('这是什么？')
   await page.keyboard.press('Enter')
 
-  await expect(page.getByTestId('chat-error')).toContainText('还没有配置模型')
+  // 提示里带着加载失败的真实原因（含配置文件路径），以及接下来该做什么。
+  const error = page.getByTestId('chat-error')
+  await expect(error).toContainText('模型配置不可用：')
+  await expect(error).toContainText('config.toml')
+  await expect(error).toContainText('重启 peruse')
 })
 
 test('上游报错时展示服务商给出的原因', async ({ page, peruse, mockLlm }) => {
@@ -143,6 +147,34 @@ test('流到一半出错时，已到的内容和错误原因都留着', async ({
 
   await expect(page.getByTestId('answer')).toHaveText('先到的一段。')
   await expect(page.getByTestId('chat-error')).toContainText('并发超限')
+  // 出错后连接还开着：浏览器要主动断开，别让上游继续往下算。
+  await expect.poll(() => mockLlm.aborted, { timeout: 5000 }).toBe(1)
+})
+
+test('模型没有返回任何内容时给出提示，而不是让问题无声消失', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({ status: 200, chunks: [STREAM_END] })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('讲讲')
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByTestId('chat-error')).toContainText('模型没有返回内容')
+  await expect(page.getByTestId('stop-asking')).toHaveCount(0)
+})
+
+test('一个字都没到就停止时，告诉读者这次没有收到回答', async ({ page, peruse, mockLlm }) => {
+  // 第一块是空的，真正的正文要等到下一块才到，留出点“停止”的时间。
+  mockLlm.respond = () => ({ status: 200, chunks: [sse(''), textDelta('不该出现。'), STREAM_END] })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('讲讲')
+  await page.keyboard.press('Enter')
+
+  await page.getByTestId('stop-asking').click()
+  await expect(page.getByTestId('chat-error')).toContainText('已停止')
+  await expect(page.getByTestId('answer')).toHaveCount(0)
 })
 
 test('面板开着时再选别处按 Ctrl+I，焦点换成新位置，面板不关', async ({ page, peruse }) => {

@@ -1,7 +1,6 @@
 //! `POST /api/chat`：校验令牌后，把前端的结构化提问转成 OpenAI 兼容请求，
 //! 并把上游的流式响应原样转回浏览器。服务端不保存会话状态。
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -15,14 +14,19 @@ use serde_json::json;
 use crate::config::LlmConfig;
 use crate::prompt::{ChatRequest, build_messages};
 
+/// 模型配置的加载结果。配置不可用时编辑器照常使用，只是提问会被明确拒绝。
+#[derive(Clone)]
+pub enum LlmSetup {
+    Ready(LlmConfig),
+    /// 没有加载成功；文本是给读者看的原因，已经包含配置文件路径。
+    Unavailable(String),
+}
+
 #[derive(Clone)]
 pub struct AppState {
-    /// 没有可用的模型配置时为 None，此时 AI 问答不可用但编辑器照常使用。
-    pub llm: Option<LlmConfig>,
+    pub llm: LlmSetup,
     /// 每次启动随机生成，前端必须原样带回才能调用。
     pub token: String,
-    /// 配置文件的位置，用在“还没有配置模型”的提示里，告诉读者去哪里补。
-    pub config_path: PathBuf,
     pub http: reqwest::Client,
 }
 
@@ -48,15 +52,15 @@ async fn handler(
             "令牌无效：请从 peruse 启动时打开的地址访问。",
         );
     }
-    // 没有模型配置时编辑器照常可用，只是提问会被明确拒绝，并告诉读者去哪里补配置。
-    let Some(llm) = state.llm.as_ref() else {
-        return error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &format!(
-                "还没有配置模型：请在 {} 里填写 llm.api_key 后重启 peruse。",
-                state.config_path.display()
-            ),
-        );
+    // 配置不可用时编辑器照常可用，只是提问会被明确拒绝，并告诉读者原因。
+    let llm = match &state.llm {
+        LlmSetup::Ready(llm) => llm,
+        LlmSetup::Unavailable(reason) => {
+            return error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &format!("模型配置不可用：{reason}。请检查配置后重启 peruse。"),
+            );
+        }
     };
 
     let payload = json!({
@@ -79,7 +83,7 @@ async fn handler(
         Err(error) => {
             return error_response(
                 StatusCode::BAD_GATEWAY,
-                &format!("无法连接模型服务：{error}"),
+                &format!("无法连接模型服务：{}", describe_cause(&error)),
             );
         }
     };
@@ -92,6 +96,18 @@ async fn handler(
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from_stream(upstream.bytes_stream()))
         .unwrap()
+}
+
+/// reqwest 的 `Display` 只说“哪一类错误”，真正的原因（连接被拒、DNS、证书）在 source 链的末端。
+/// 整条链拼出来，读者才能判断是地址写错、被代理拦截还是网络问题。
+fn describe_cause(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(error);
+    while let Some(current) = cause {
+        text.push_str(&format!("：{current}"));
+        cause = current.source();
+    }
+    text
 }
 
 /// 上游拒绝请求时，把它的状态码和正文原样带回，让读者看到服务商给出的真实原因
@@ -192,13 +208,12 @@ mod tests {
 
     fn state_with(base_url: &str) -> AppState {
         AppState {
-            llm: Some(LlmConfig {
+            llm: LlmSetup::Ready(LlmConfig {
                 base_url: base_url.to_string(),
                 api_key: "test-key".to_string(),
                 model: "test-model".to_string(),
             }),
             token: "secret-token".to_string(),
-            config_path: PathBuf::from("config.toml"),
             http: new_http_client().unwrap(),
         }
     }
@@ -305,17 +320,23 @@ mod tests {
 
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert!(body.contains("无法连接模型服务"), "{body}");
+        // reqwest 的 Display 只说“哪一类错误”，真正的原因（被拒、DNS、证书）要带到读者面前。
+        assert!(body.contains("os error"), "{body}");
     }
 
     #[tokio::test]
-    async fn missing_config_becomes_a_503_that_names_the_config_file() {
+    async fn unusable_config_is_explained_verbatim_in_a_503() {
+        let reason = "读取配置 C:/Users/me/config.toml 失败：系统找不到指定的文件。(os error 2)";
         let mut state = state_with("http://127.0.0.1:1/v1");
-        state.llm = None;
+        state.llm = LlmSetup::Unavailable(reason.to_string());
 
         let (status, body, _) = call(state, Some("secret-token")).await;
 
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(body.contains("config.toml"), "{body}");
+        assert!(
+            body.contains(&format!("模型配置不可用：{reason}")),
+            "{body}"
+        );
     }
 
     #[test]

@@ -31,10 +31,10 @@ async fn main() {
     });
     // 没有可用的模型配置时照常启动：编辑器不依赖模型，提问时会得到明确提示。
     let llm = match config::load(&config_path) {
-        Ok(llm) => Some(llm),
+        Ok(llm) => chat::LlmSetup::Ready(llm),
         Err(error) => {
             eprintln!("peruse: {error}（AI 问答不可用，编辑器照常可用）");
-            None
+            chat::LlmSetup::Unavailable(error)
         }
     };
     let token = chat::generate_token().unwrap_or_else(|error| {
@@ -67,12 +67,7 @@ async fn main() {
     }
     println!("peruse 已启动：{url}");
 
-    let state = chat::AppState {
-        llm,
-        token,
-        config_path,
-        http,
-    };
+    let state = chat::AppState { llm, token, http };
     let app = chat::router(state).fallback_service(ServeDir::new(web_dir));
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("peruse: 服务异常退出：{error}");

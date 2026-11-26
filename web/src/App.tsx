@@ -84,6 +84,7 @@ export default function App() {
       // 流式内容攒在局部变量里：归档以它为准，不依赖异步过程中的 state 快照。
       let answer = ''
       let thought = ''
+      let failed = false
       try {
         await streamChat(
           { url: '/api/chat', token: currentToken() },
@@ -100,14 +101,26 @@ export default function App() {
           },
         )
       } catch (failure) {
-        // 读者主动点停止不算错误。
+        // 读者主动点停止时 fetch 抛的是中止错误，不算失败。
         if (!controller.signal.aborted) {
+          failed = true
+          // 流中途出错时连接还开着：主动断开，别让上游继续往下算。
+          controller.abort()
           setError(failure instanceof ChatError ? failure.message : `请求失败：${String(failure)}`)
         }
       } finally {
         abortRef.current = null
-        // 没有任何正文的轮次（立刻出错或被停止）不进历史，免得后面的对话带着一个空回答。
-        if (answer !== '') setTurns((previous) => [...previous, { ...turn, answer }])
+        if (answer !== '') {
+          setTurns((previous) => [...previous, { ...turn, answer }])
+        } else if (!failed) {
+          // 一个字都没到就结束：要么是读者主动停止，要么是模型没给出内容。
+          // 两种都明说，不让提问无声消失；这样的轮次也不进历史。
+          setError(
+            controller.signal.aborted
+              ? '已停止，这次还没有收到回答。'
+              : '模型没有返回内容，请换个问法再试。',
+          )
+        }
         setPending(null)
       }
     },
