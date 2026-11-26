@@ -43,6 +43,7 @@ struct FileConfig {
 }
 
 /// 把错误的 `span` 起点换算成从 1 开始的行列；span 缺失或不在字符边界上时返回 None。
+/// 空区间也是合法的出错位置（零宽度的出错点）。
 fn position(text: &str, error: &toml::de::Error) -> Option<(usize, usize)> {
     let span = error.span()?;
     let start = span.start.min(text.len());
@@ -73,7 +74,14 @@ fn describe_syntax_error(text: &str, error: &toml::de::Error) -> String {
 /// 结构错误只报位置，不带 serde 的信息：类型错误会把配置里的值格式化进去，
 /// 例如漏了引号的纯数字 key。
 fn describe_structure_error(text: &str, error: &toml::de::Error) -> String {
-    match position(text, error) {
+    // toml 会给“缺少字段”这类本来没有位置的错误补上根表的区间 0..0，那并不是出错的地方；
+    // 真正的类型错误都带着出错的那个值的区间。
+    let isPlaceholder = matches!(error.span(), Some(span) if span.start == 0 && span.end == 0);
+    match if isPlaceholder {
+        None
+    } else {
+        position(text, error)
+    } {
         Some((line, column)) => format!("第 {line} 行第 {column} 列的字段类型或名称不对"),
         None => "缺少 [llm] 段，或字段类型不对".to_string(),
     }
@@ -185,14 +193,38 @@ mod tests {
     fn type_errors_do_not_echo_the_value_either() {
         // 纯数字的 key 漏了引号，或者把 key 错写成了 llm 的值：
         // serde 的类型错误会把配置里的值格式化进 message。
-        for text in ["[llm]\napi_key = 1234567890\n", "llm = \"top-secret\"\n"] {
+        let cases = [
+            (
+                "[llm]\napi_key = 1234567890\n",
+                "1234567890",
+                "第 2 行第 11 列",
+            ),
+            ("llm = \"top-secret\"\n", "top-secret", "第 1 行第 7 列"),
+        ];
+        for (text, secret, position) in cases {
             let error = parse_config(text).unwrap_err();
 
-            assert!(
-                !error.contains("1234567890") && !error.contains("top-secret"),
-                "{error}"
-            );
-            assert!(error.contains("第 "), "{error}");
+            assert!(!error.contains(secret), "{error}");
+            assert!(error.contains(position), "{error}");
+        }
+    }
+
+    #[test]
+    fn unterminated_key_string_is_not_echoed_either() {
+        // 出错的 token 就是 key 本身（引号没闭合）：解析器的信息不能把它带出来。
+        let error = parse_config("[llm]\napi_key = \"top-secret\n").unwrap_err();
+
+        assert!(!error.contains("top-secret"), "{error}");
+    }
+
+    #[test]
+    fn missing_llm_section_is_said_so_instead_of_blaming_line_one() {
+        // 第一次用的人往往先建了一个空文件，或者把段名拼错。
+        for text in ["", "# 还没填\n", "[lmm]\napi_key = \"k\"\n"] {
+            let error = parse_config(text).unwrap_err();
+
+            assert!(error.contains("缺少 [llm] 段"), "{text:?}: {error}");
+            assert!(!error.contains("第 1 行"), "{text:?}: {error}");
         }
     }
 
