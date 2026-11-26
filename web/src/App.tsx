@@ -23,6 +23,7 @@ export default function App() {
   const [saveFailed, setSaveFailed] = useState(false)
 
   useEffect(() => {
+    // 每次都整体赋值：保存恢复后提示要能消失，所以不能只在失败时置位。
     setSaveFailed(!saveDraft(storage, draft))
   }, [storage, draft])
 

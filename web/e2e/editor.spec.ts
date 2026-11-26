@@ -51,3 +51,27 @@ test('草稿写不进存储时提示未保存', async ({ page }) => {
   await expect(page.locator('.view-line', { hasText: 'let a = 1' })).toBeVisible()
   await expect(page.getByTestId('status')).toContainText('草稿未保存')
 })
+
+test('保存恢复后“草稿未保存”的提示会消失', async ({ page }) => {
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem
+    // 只在草稿超过 60 个字符时写不进去，模拟配额临界。
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === 'peruse.draft' && value.length > 60) {
+        throw new DOMException('Quota exceeded.', 'QuotaExceededError')
+      }
+      setItem.call(this, key, value)
+    }
+  })
+  await page.goto('/')
+
+  await page.locator('.view-lines').click()
+  await page.keyboard.insertText('x'.repeat(80))
+  await expect(page.getByTestId('status')).toContainText('草稿未保存')
+
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('let a = 1')
+
+  await expect(page.locator('.view-line', { hasText: 'let a = 1' })).toBeVisible()
+  await expect(page.getByTestId('status')).not.toContainText('草稿未保存')
+})
