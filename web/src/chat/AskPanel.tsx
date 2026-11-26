@@ -17,6 +17,8 @@ interface AskPanelProps {
   willAttachCode: boolean
   codeLines: number
   error: string | null
+  /** 每次呼出面板都会变化，用来把键盘焦点放回提问框。 */
+  focusInputKey: number
   onClose: () => void
   onClearFocus: () => void
   onAsk: (question: string) => void
@@ -60,6 +62,7 @@ export function AskPanel({
   willAttachCode,
   codeLines,
   error,
+  focusInputKey,
   onClose,
   onClearFocus,
   onAsk,
@@ -72,10 +75,11 @@ export function AskPanel({
   const pendingAnswer = pending?.answer ?? ''
   const busy = pending !== null
 
-  // 面板一打开就把焦点放进输入框，按完 Ctrl+I 可以直接打字。
+  // 每次呼出（包括面板开着时换焦点）都把键盘焦点放回提问框：
+  // 按完 Ctrl+I 可以直接打字，不会写进代码；焦点在面板里，Esc 也才关得掉。
   useEffect(() => {
     inputRef.current?.focus()
-  }, [])
+  }, [focusInputKey])
 
   // 新内容到达时滚到底部。
   useEffect(() => {

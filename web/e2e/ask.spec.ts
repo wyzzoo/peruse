@@ -180,18 +180,28 @@ test('一个字都没到就停止时，告诉读者这次没有收到回答', as
   await expect(page.getByTestId('answer')).toHaveCount(0)
 })
 
-test('面板开着时再选别处按 Ctrl+I，焦点换成新位置，面板不关', async ({ page, peruse }) => {
+test('面板开着时再选别处按 Ctrl+I，焦点换成新位置，面板不关，打字进提问框', async ({ page, peruse }) => {
   await page.goto(peruse.url)
   await page.locator('.view-line').first().click()
   await page.keyboard.press('Control+i')
   const panel = page.getByTestId('ask-panel')
   await expect(panel).toContainText('光标 第 1 行')
+  const codeBefore = await page.getByTestId('status').textContent()
 
   await page.locator('.view-line').nth(2).click()
   await page.keyboard.press('Control+i')
 
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('光标 第 3 行')
+
+  // 换完焦点直接打字：文字要进提问框，不能写进代码。
+  await page.keyboard.type('这里呢')
+  await expect(page.getByTestId('question-input')).toHaveValue('这里呢')
+  await expect(page.getByTestId('status')).toHaveText(codeBefore ?? '')
+
+  // 焦点在提问框里，Esc 能收起面板。
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
 })
 
 test('输入法组字时按回车是确认候选词，不会把问题发出去', async ({ page, peruse, mockLlm }) => {

@@ -19,7 +19,7 @@ const LANGUAGE_IDS = monaco.languages
   .map(({ id }) => id)
   .sort()
 
-/** Ctrl+I（不带 Shift/Alt）：呼出或收起 AI 面板。 */
+/** Ctrl+I（不带 Shift/Alt）：呼出 AI 面板；面板已经开着时把焦点换成当前位置。 */
 function isAskShortcut(event: KeyboardEvent): boolean {
   return event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'i'
 }
@@ -34,6 +34,8 @@ export default function App() {
   const editorRef = useRef<CodeEditorHandle>(null)
   const abortRef = useRef<AbortController | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  // 每呼出一次加一：面板开着时再呼出不会重新挂载，靠它让提问框重新拿到键盘焦点。
+  const [openCount, setOpenCount] = useState(0)
   const [focus, setFocus] = useState<Focus | null>(null)
   const [turns, setTurns] = useState<Turn[]>([])
   const [pending, setPending] = useState<Turn | null>(null)
@@ -46,10 +48,11 @@ export default function App() {
   }, [storage, draft])
 
   const openPanel = useCallback(() => {
-    // 焦点在打开面板的那一刻从编辑器取：读者按 Ctrl+I 时选中的就是想问的。
+    // 焦点在呼出的那一刻从编辑器取：读者按 Ctrl+I 时选中的就是想问的。
     setFocus(editorRef.current?.getFocus() ?? null)
     setError(null)
     setPanelOpen(true)
+    setOpenCount((count) => count + 1)
   }, [])
 
   // 在捕获阶段拦下 Ctrl+I，Monaco 自己的快捷键不会先吃到它。
@@ -171,6 +174,7 @@ export default function App() {
       </footer>
       {panelOpen && (
         <AskPanel
+          focusInputKey={openCount}
           turns={turns}
           pending={pending}
           reasoning={reasoning}
