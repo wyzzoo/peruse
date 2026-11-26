@@ -21,6 +21,8 @@ export interface MockLlm {
   baseUrl: string
   /** 收到的请求体，按到达顺序。 */
   requests: unknown[]
+  /** 回答还没发完就被对端断开的连接数：读者点“停止”后应该加一。 */
+  aborted: number
   /** 决定一次请求的响应：200 时 chunks 是逐块发出的 SSE 文本，否则是错误正文。 */
   respond: (request: unknown) => { status: number; chunks: string[] }
 }
@@ -107,9 +109,13 @@ export const test = base.extend<{
       const llm: MockLlm = {
         baseUrl: '',
         requests: [],
+        aborted: 0,
         respond: () => ({ status: 200, chunks: DEFAULT_ANSWER }),
       }
       const server = createServer((request, response) => {
+        response.on('close', () => {
+          if (!response.writableEnded) llm.aborted += 1
+        })
         let raw = ''
         request.setEncoding('utf8')
         request.on('data', (chunk: string) => {
@@ -126,10 +132,15 @@ export const test = base.extend<{
             response.end(chunks.join(''))
             return
           }
+          // 对端中途断开后连接已销毁，后续的块直接丢弃，不再往里写。
           chunks.forEach((chunk, index) => {
-            setTimeout(() => response.write(chunk), index * CHUNK_GAP_MS)
+            setTimeout(() => {
+              if (!response.destroyed) response.write(chunk)
+            }, index * CHUNK_GAP_MS)
           })
-          setTimeout(() => response.end(), chunks.length * CHUNK_GAP_MS)
+          setTimeout(() => {
+            if (!response.destroyed) response.end()
+          }, chunks.length * CHUNK_GAP_MS)
         })
       })
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

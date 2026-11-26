@@ -99,6 +99,8 @@ test('回答中途可以停止，已经到的内容保留', async ({ page, perus
   await page.waitForTimeout(CHUNK_GAP_MS * 2)
   await expect(answer).toHaveText('先到的一段。')
   await expect(page.getByTestId('stop-asking')).toHaveCount(0)
+  // 读者停止后，peruse 也应该随之断开与上游的连接，而不是让模型继续白算。
+  await expect.poll(() => mockLlm.aborted, { timeout: 5000 }).toBe(1)
 })
 
 test('没配置模型时提问，得到明确的指引', async ({ page, unconfiguredPeruse }) => {
