@@ -42,6 +42,28 @@ struct FileConfig {
     llm: LlmSection,
 }
 
+/// 只报位置和原因，不回显出错的那一行：那一行可能就是 `api_key = "..."`，
+/// 而这段文字会显示在页面里。
+fn describe_toml_error(text: &str, error: &toml::de::Error) -> String {
+    let Some(span) = error.span() else {
+        return error.message().to_string();
+    };
+    let start = span.start.min(text.len());
+    if !text.is_char_boundary(start) {
+        return error.message().to_string();
+    }
+    let before = &text[..start];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("第 {line} 行第 {column} 列：{}", error.message())
+}
+
 #[derive(Deserialize)]
 struct LlmSection {
     base_url: Option<String>,
@@ -51,8 +73,12 @@ struct LlmSection {
 
 /// 解析配置文件内容；`base_url`、`model` 可省略，`llm.api_key` 必填。
 pub fn parse_config(text: &str) -> Result<LlmConfig, String> {
-    let parsed: FileConfig =
-        toml::from_str(text).map_err(|error| format!("配置文件不是合法的 TOML：{error}"))?;
+    let parsed: FileConfig = toml::from_str(text).map_err(|error| {
+        format!(
+            "配置文件不是合法的 TOML：{}",
+            describe_toml_error(text, &error)
+        )
+    })?;
     let api_key = parsed
         .llm
         .api_key
@@ -119,6 +145,17 @@ mod tests {
         let error = parse_config("[llm\n").unwrap_err();
 
         assert!(error.starts_with("配置文件不是合法的 TOML"), "{error}");
+    }
+
+    #[test]
+    fn syntax_errors_report_position_without_echoing_the_source_line() {
+        // 出错的那一行可能就是 api_key，错误信息里不能把 key 原样带出来。
+        let text = "[llm]\nmodel = \"m\"\napi_key = \"top-secret\",,\n";
+
+        let error = parse_config(text).unwrap_err();
+
+        assert!(!error.contains("top-secret"), "{error}");
+        assert!(error.contains("第 3 行"), "{error}");
     }
 
     #[test]

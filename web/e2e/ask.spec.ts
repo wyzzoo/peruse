@@ -111,9 +111,12 @@ test('没配置模型时提问，得到明确的指引', async ({ page, unconfig
   await page.keyboard.press('Enter')
 
   // 提示里带着加载失败的真实原因（含配置文件路径），以及接下来该做什么。
+  // “os error” 是系统 IO 错误自带的后缀，与系统语言无关。
   const error = page.getByTestId('chat-error')
   await expect(error).toContainText('模型配置不可用：')
   await expect(error).toContainText('config.toml')
+  await expect(error).toContainText('os error')
+  await expect(error).toContainText('[llm] 的 api_key')
   await expect(error).toContainText('重启 peruse')
 })
 

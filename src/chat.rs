@@ -58,7 +58,7 @@ async fn handler(
         LlmSetup::Unavailable(reason) => {
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
-                &format!("模型配置不可用：{reason}。请检查配置后重启 peruse。"),
+                &format!("模型配置不可用：{reason}。请检查配置（[llm] 的 api_key）后重启 peruse。"),
             );
         }
     };
@@ -337,6 +337,8 @@ mod tests {
             body.contains(&format!("模型配置不可用：{reason}")),
             "{body}"
         );
+        // 第一次用的人还没有配置文件：提示要说清该在哪里填什么。
+        assert!(body.contains("[llm] 的 api_key"), "{body}");
     }
 
     #[test]
