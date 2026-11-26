@@ -1,0 +1,144 @@
+import {
+  CHUNK_GAP_MS,
+  expect,
+  sse,
+  STREAM_END,
+  test,
+  textDelta,
+  type UpstreamRequest,
+} from './peruse'
+
+const CODE = 'fn main() {\n    println!("hi");\n}\n'
+
+test.beforeEach(async ({ page }) => {
+  // 先种入草稿再加载，保证每个用例的代码完全一致。
+  await page.addInitScript((code) => {
+    localStorage.setItem('peruse.draft', JSON.stringify({ code, language: 'rust' }))
+  }, CODE)
+})
+
+test('选中代码按 Ctrl+I 提问，回答逐段出现，上游收到行号和完整代码', async ({ page, peruse, mockLlm }) => {
+  await page.goto(peruse.url)
+  // 令牌只在启动地址里出现一次，交给页面后就从地址栏抹掉。
+  await expect(page).not.toHaveURL(/#t=/)
+
+  // 选中第 2 行：点在行上后先回到行首，再选到行尾。
+  await page.locator('.view-line').nth(1).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.press('Control+i')
+
+  const panel = page.getByTestId('ask-panel')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('选中 第 2 行')
+  await expect(panel).toContainText('附带完整代码')
+
+  await page.getByTestId('question-input').fill('这行在做什么？')
+  await page.keyboard.press('Enter')
+
+  const answer = panel.getByTestId('answer')
+  await expect(answer).toContainText('这是回答的第一段。')
+  await expect(answer).not.toContainText('第二段。')
+  await expect(answer).toContainText('第二段。')
+
+  expect(mockLlm.requests).toHaveLength(1)
+  const request = mockLlm.requests[0] as UpstreamRequest
+  expect(request.model).toBe('test-model')
+  expect(request.stream).toBe(true)
+  const asked = request.messages.at(-1)?.content ?? ''
+  expect(asked).toContain('   1| fn main() {')
+  expect(asked).toContain('   2|     println!("hi");')
+  expect(asked).toContain('【焦点】选中的是第 2 行。')
+  expect(asked.endsWith('【问题】这行在做什么？')).toBe(true)
+})
+
+test('追问时不再重复发送整份代码，并带上之前的问答', async ({ page, peruse, mockLlm }) => {
+  await page.goto(peruse.url)
+  // 点在第 1 行上，这一会话的焦点就是“光标停在第 1 行”。
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+
+  await page.getByTestId('question-input').fill('整体在做什么？')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('answer')).toContainText('第二段。')
+  // 文字到齐不等于流结束：等“停止”按钮收起，这一问才算归档。
+  await expect(page.getByTestId('stop-asking')).toHaveCount(0)
+
+  await page.getByTestId('question-input').fill('那第 1 行呢？')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('answer')).toHaveCount(2)
+
+  expect(mockLlm.requests).toHaveLength(2)
+  const followUp = mockLlm.requests[1] as UpstreamRequest
+  expect(followUp.messages.map((message) => message.role)).toEqual([
+    'system',
+    'user',
+    'assistant',
+    'user',
+  ])
+  expect(followUp.messages[2].content).toBe('这是回答的第一段。第二段。')
+  expect(followUp.messages[3].content).toBe('【焦点】光标停在第 1 行。\n【问题】那第 1 行呢？')
+})
+
+test('回答中途可以停止，已经到的内容保留', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta('先到的一段。'), textDelta('不该出现的后一段。'), STREAM_END],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-lines').click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('讲讲')
+  await page.keyboard.press('Enter')
+
+  const answer = page.getByTestId('answer')
+  await expect(answer).toContainText('先到的一段。')
+  await page.getByTestId('stop-asking').click()
+
+  // 等过第二块本来该到达的时间，确认没有继续追加。
+  await page.waitForTimeout(CHUNK_GAP_MS * 2)
+  await expect(answer).toHaveText('先到的一段。')
+  await expect(page.getByTestId('stop-asking')).toHaveCount(0)
+})
+
+test('没配置模型时提问，得到明确的指引', async ({ page, unconfiguredPeruse }) => {
+  await page.goto(unconfiguredPeruse.url)
+  await page.locator('.view-lines').click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('这是什么？')
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByTestId('chat-error')).toContainText('还没有配置模型')
+})
+
+test('上游报错时展示服务商给出的原因', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({
+    status: 429,
+    chunks: [JSON.stringify({ error: { code: '1302', message: '请求过于频繁，请稍后再试' } })],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-lines').click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('这是什么？')
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByTestId('chat-error')).toContainText('请求过于频繁，请稍后再试')
+})
+
+test('流到一半出错时，已到的内容和错误原因都留着', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [
+      textDelta('先到的一段。'),
+      sse(JSON.stringify({ error: { code: '1302', message: '并发超限' } })),
+    ],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-lines').click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('讲讲')
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByTestId('answer')).toHaveText('先到的一段。')
+  await expect(page.getByTestId('chat-error')).toContainText('并发超限')
+})

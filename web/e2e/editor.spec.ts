@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './peruse'
 
-test('粘贴的代码和所选语言在刷新后保留', async ({ page }) => {
-  await page.goto('/')
+test('粘贴的代码和所选语言在刷新后保留', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
 
   await page.locator('.view-lines').click()
   await page.keyboard.insertText('fn main() {\n    println!("hi");\n}')
@@ -18,7 +18,7 @@ test('粘贴的代码和所选语言在刷新后保留', async ({ page }) => {
   await expect(page.locator('.view-line', { hasText: 'fn main()' })).toBeVisible()
 })
 
-test('浏览器禁用站点存储时页面照常可用，并提示草稿未保存', async ({ page }) => {
+test('浏览器禁用站点存储时页面照常可用，并提示草稿未保存', async ({ page, peruse }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
       get() {
@@ -26,7 +26,7 @@ test('浏览器禁用站点存储时页面照常可用，并提示草稿未保�
       },
     })
   })
-  await page.goto('/')
+  await page.goto(peruse.url)
 
   await page.locator('.view-lines').click()
   await page.keyboard.insertText('let a = 1')
@@ -35,7 +35,7 @@ test('浏览器禁用站点存储时页面照常可用，并提示草稿未保�
   await expect(page.getByTestId('status')).toContainText('草稿未保存')
 })
 
-test('草稿写不进存储时提示未保存', async ({ page }) => {
+test('草稿写不进存储时提示未保存', async ({ page, peruse }) => {
   await page.addInitScript(() => {
     const setItem = Storage.prototype.setItem
     Storage.prototype.setItem = function (key: string, value: string) {
@@ -43,7 +43,7 @@ test('草稿写不进存储时提示未保存', async ({ page }) => {
       setItem.call(this, key, value)
     }
   })
-  await page.goto('/')
+  await page.goto(peruse.url)
 
   await page.locator('.view-lines').click()
   await page.keyboard.insertText('let a = 1')
@@ -52,7 +52,7 @@ test('草稿写不进存储时提示未保存', async ({ page }) => {
   await expect(page.getByTestId('status')).toContainText('草稿未保存')
 })
 
-test('保存恢复后“草稿未保存”的提示会消失', async ({ page }) => {
+test('保存恢复后“草稿未保存”的提示会消失', async ({ page, peruse }) => {
   await page.addInitScript(() => {
     const setItem = Storage.prototype.setItem
     // 只在草稿超过 60 个字符时写不进去，模拟配额临界。
@@ -63,7 +63,7 @@ test('保存恢复后“草稿未保存”的提示会消失', async ({ page }) 
       setItem.call(this, key, value)
     }
   })
-  await page.goto('/')
+  await page.goto(peruse.url)
 
   await page.locator('.view-lines').click()
   await page.keyboard.insertText('x'.repeat(80))

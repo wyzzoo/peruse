@@ -1,0 +1,242 @@
+use serde::{Deserialize, Serialize};
+
+/// 读者这一问针对的位置。行号从 1 开始，选区按整行计。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum Focus {
+    Selection { start_line: usize, end_line: usize },
+    Line { line: usize },
+}
+
+/// 一轮提问时编辑器里的完整代码。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSnapshot {
+    pub language: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    pub question: String,
+    pub focus: Option<Focus>,
+    /// 只在会话首轮、或代码自上一轮之后有改动时携带。
+    pub code: Option<CodeSnapshot>,
+    /// 历史轮次里模型的回答；本轮提问时还没有。
+    pub answer: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRequest {
+    pub history: Vec<Turn>,
+    pub turn: Turn,
+}
+
+/// OpenAI 兼容接口里的一条消息。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Message {
+    pub role: &'static str,
+    pub content: String,
+}
+
+const SYSTEM_PROMPT: &str = "你是代码阅读助手，帮读者理解贴进来的代码。读者在读别人写好的代码，目的是看懂它，不是要你改写它。
+
+回答要求：
+- 用中文回答，除非读者用其他语言提问。
+- 引用代码时用「第 N 行」指代，行号以对话里给出的完整代码为准。
+- 先直接回答被问到的那一点，再按需要补充背景；不要大段复述读者已经能看到的代码。
+- 资料不足时直说，不要猜测。";
+
+/// 把历史轮次和本轮提问拼成发给模型的消息序列。
+pub fn build_messages(history: &[Turn], turn: &Turn) -> Vec<Message> {
+    let mut messages = vec![Message {
+        role: "system",
+        content: SYSTEM_PROMPT.to_string(),
+    }];
+    for (index, past) in history.iter().enumerate() {
+        messages.push(Message {
+            role: "user",
+            content: render_turn(past, index > 0),
+        });
+        if let Some(answer) = &past.answer {
+            messages.push(Message {
+                role: "assistant",
+                content: answer.clone(),
+            });
+        }
+    }
+    messages.push(Message {
+        role: "user",
+        content: render_turn(turn, !history.is_empty()),
+    });
+    messages
+}
+
+/// `is_resend`：这份代码是不是对已有对话的更新（而不是开场的完整代码）。
+fn render_turn(turn: &Turn, is_resend: bool) -> String {
+    let mut content = String::new();
+    if let Some(code) = &turn.code {
+        let intro = if is_resend {
+            "代码有了改动，下面是最新的完整代码，以此为准。"
+        } else {
+            "下面是读者正在读的完整代码，之后的问题都基于这份代码。"
+        };
+        content.push_str(&format!(
+            "{intro}每行开头的数字是行号。\n\n```{}\n{}\n```\n\n",
+            code.language,
+            number_lines(&code.text)
+        ));
+    }
+    match &turn.focus {
+        Some(Focus::Selection {
+            start_line,
+            end_line,
+        }) => {
+            let lines = if start_line == end_line {
+                format!("第 {start_line} 行")
+            } else {
+                format!("第 {start_line}–{end_line} 行")
+            };
+            content.push_str(&format!("【焦点】选中的是{lines}。\n"));
+        }
+        Some(Focus::Line { line }) => {
+            content.push_str(&format!("【焦点】光标停在第 {line} 行。\n"))
+        }
+        None => {}
+    }
+    content.push_str("【问题】");
+    content.push_str(&turn.question);
+    content
+}
+
+fn number_lines(text: &str) -> String {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| format!("{:>4}| {line}", index + 1))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(question: &str, focus: Option<Focus>, code: Option<CodeSnapshot>) -> Turn {
+        Turn {
+            question: question.to_string(),
+            focus,
+            code,
+            answer: None,
+        }
+    }
+
+    #[test]
+    fn first_turn_carries_the_numbered_code_focus_and_question() {
+        let code = CodeSnapshot {
+            language: "rust".to_string(),
+            text: "fn main() {\n    println!(\"hi\");\n}".to_string(),
+        };
+        let turn = turn(
+            "这个函数在做什么？",
+            Some(Focus::Selection {
+                start_line: 2,
+                end_line: 3,
+            }),
+            Some(code),
+        );
+
+        let messages = build_messages(&[], &turn);
+
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, "system");
+        let user = &messages[1];
+        assert_eq!(user.role, "user");
+        assert!(
+            user.content
+                .contains("```rust\n   1| fn main() {\n   2|     println!(\"hi\");\n   3| }\n```"),
+            "{}",
+            user.content
+        );
+        assert!(user.content.contains("【焦点】选中的是第 2–3 行。"));
+        assert!(user.content.ends_with("【问题】这个函数在做什么？"));
+    }
+
+    fn snapshot(text: &str) -> CodeSnapshot {
+        CodeSnapshot {
+            language: "javascript".to_string(),
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn follow_up_without_code_keeps_history_and_omits_the_code_block() {
+        let first = Turn {
+            question: "整体在做什么？".to_string(),
+            focus: None,
+            code: Some(snapshot("let a = 1;\r\n")),
+            answer: Some("定义了一个变量。".to_string()),
+        };
+        let follow_up = turn("那第 1 行的分号呢？", Some(Focus::Line { line: 1 }), None);
+
+        let messages = build_messages(&[first], &follow_up);
+
+        let roles: Vec<_> = messages.iter().map(|message| message.role).collect();
+        assert_eq!(roles, ["system", "user", "assistant", "user"]);
+        assert!(
+            messages[1]
+                .content
+                .starts_with("下面是读者正在读的完整代码")
+        );
+        assert!(messages[1].content.contains("   1| let a = 1;\n"));
+        assert_eq!(messages[2].content, "定义了一个变量。");
+        assert_eq!(
+            messages[3].content,
+            "【焦点】光标停在第 1 行。\n【问题】那第 1 行的分号呢？"
+        );
+    }
+
+    #[test]
+    fn code_sent_again_after_history_is_marked_as_an_update() {
+        let first = Turn {
+            question: "整体在做什么？".to_string(),
+            focus: None,
+            code: Some(snapshot("let a = 1;")),
+            answer: Some("定义了一个变量。".to_string()),
+        };
+        let second = turn("现在呢？", None, Some(snapshot("let a = 2;")));
+
+        let messages = build_messages(&[first], &second);
+
+        assert!(
+            messages[3]
+                .content
+                .starts_with("代码有了改动，下面是最新的完整代码，以此为准。")
+        );
+        assert!(messages[3].content.contains("   1| let a = 2;"));
+    }
+
+    #[test]
+    fn single_line_selection_reads_as_one_line() {
+        let turn = turn(
+            "这行？",
+            Some(Focus::Selection {
+                start_line: 2,
+                end_line: 2,
+            }),
+            None,
+        );
+
+        let messages = build_messages(&[], &turn);
+
+        assert_eq!(
+            messages[1].content,
+            "【焦点】选中的是第 2 行。\n【问题】这行？"
+        );
+    }
+}

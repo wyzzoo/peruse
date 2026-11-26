@@ -19,6 +19,7 @@ body,
 }
 
 .app {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -74,5 +75,259 @@ body,
 
 .status-warning {
   margin-left: 12px;
+  color: #e5c07b;
+}
+
+/* AI 面板相关的交互元素 */
+button {
+  font: inherit;
+}
+
+.ask-toggle {
+  margin-left: auto;
+  padding: 3px 10px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.ask-toggle:hover {
+  border-color: var(--muted);
+}
+
+/* 浮窗：盖在编辑器右侧，不挤占编辑器布局 */
+.ask-panel {
+  position: absolute;
+  top: 41px;
+  right: 0;
+  bottom: 25px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 70vw);
+  background: #1b1b1f;
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.ask-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ask-title {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+.ask-ghost {
+  padding: 2px 8px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ask-ghost:hover:not(:disabled) {
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ask-ghost:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ask-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px 1px 8px;
+  font-size: 12px;
+  color: #4fc1ff;
+  background: rgba(79, 193, 255, 0.1);
+  border: 1px solid rgba(79, 193, 255, 0.35);
+  border-radius: 10px;
+}
+
+.chip-remove {
+  padding: 0 2px;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ask-messages {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ask-hint,
+.ask-waiting {
+  margin: 0;
+  color: var(--muted);
+}
+
+.ask-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask-question {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 6px 10px;
+  background: #2a2d32;
+  border-radius: 8px;
+}
+
+.ask-question p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+
+.ask-focus {
+  font-size: 11px;
+  color: #4fc1ff;
+}
+
+.ask-answer {
+  overflow-wrap: anywhere;
+}
+
+.ask-reasoning {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ask-reasoning pre {
+  max-height: 160px;
+  margin: 4px 0 0;
+  padding: 8px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 6px;
+}
+
+.ask-error {
+  margin: 0;
+  padding: 8px 10px;
+  color: #e06c75;
+  background: rgba(224, 108, 117, 0.12);
+  border: 1px solid rgba(224, 108, 117, 0.4);
+  border-radius: 6px;
+}
+
+.ask-input {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.ask-input textarea {
+  flex: 1;
+  padding: 6px 8px;
+  resize: none;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.ask-input button {
+  padding: 0 14px;
+  background: #2a2d32;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ask-input button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* AI 回答的 markdown */
+.ask-answer p,
+.ask-answer ul,
+.ask-answer ol,
+.ask-answer pre {
+  margin: 0 0 8px;
+}
+
+.ask-answer pre {
+  padding: 8px 10px;
+  overflow-x: auto;
+  background: #141416;
+  border-radius: 6px;
+}
+
+.ask-answer code {
+  font-family: Consolas, 'Cascadia Code', monospace;
+  font-size: 12.5px;
+}
+
+.ask-answer :not(pre) > code {
+  padding: 1px 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+}
+
+/* highlight.js 的常用 token */
+.hljs-keyword,
+.hljs-literal,
+.hljs-built_in {
+  color: #c678dd;
+}
+
+.hljs-string {
+  color: #98c379;
+}
+
+.hljs-number,
+.hljs-attr,
+.hljs-attribute {
+  color: #d19a66;
+}
+
+.hljs-comment {
+  color: #7f848e;
+  font-style: italic;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-meta {
+  color: #61afef;
+}
+
+.hljs-type,
+.hljs-title.class_ {
   color: #e5c07b;
 }

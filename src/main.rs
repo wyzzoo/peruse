@@ -1,8 +1,10 @@
+mod chat;
 mod cli;
+mod config;
+mod prompt;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use axum::Router;
 use tower_http::services::ServeDir;
 
 #[tokio::main]
@@ -24,6 +26,26 @@ async fn main() {
         std::process::exit(2);
     }
 
+    let config_path = options.config_path.unwrap_or_else(|| {
+        config::default_config_path().unwrap_or_else(|| PathBuf::from("peruse.toml"))
+    });
+    // 没有可用的模型配置时照常启动：编辑器不依赖模型，提问时会得到明确提示。
+    let llm = match config::load(&config_path) {
+        Ok(llm) => Some(llm),
+        Err(error) => {
+            eprintln!("peruse: {error}（AI 问答不可用，编辑器照常可用）");
+            None
+        }
+    };
+    let token = chat::generate_token().unwrap_or_else(|error| {
+        eprintln!("peruse: 无法生成访问令牌：{error}");
+        std::process::exit(1);
+    });
+    let http = chat::new_http_client().unwrap_or_else(|error| {
+        eprintln!("peruse: 初始化 HTTP 客户端失败：{error}");
+        std::process::exit(1);
+    });
+
     // 只监听回环地址，不暴露到本机以外。
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await {
         Ok(listener) => listener,
@@ -32,8 +54,9 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    // 令牌放在 URL 的片段部分：浏览器不会把它发给服务器，也不会留在服务端日志里。
     let url = format!(
-        "http://127.0.0.1:{}/",
+        "http://127.0.0.1:{}/#t={token}",
         listener.local_addr().unwrap().port()
     );
 
@@ -44,7 +67,13 @@ async fn main() {
     }
     println!("peruse 已启动：{url}");
 
-    let app = Router::new().fallback_service(ServeDir::new(web_dir));
+    let state = chat::AppState {
+        llm,
+        token,
+        config_path,
+        http,
+    };
+    let app = chat::router(state).fallback_service(ServeDir::new(web_dir));
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("peruse: 服务异常退出：{error}");
         std::process::exit(1);

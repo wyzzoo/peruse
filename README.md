@@ -11,12 +11,33 @@ cd web && npm install && npm run build   # 前端构建到 web/dist
 cd .. && cargo run                       # 在仓库根目录启动，自动打开浏览器
 ```
 
-可选参数：`--port <端口>`、`--no-open`（不自动打开浏览器）。
+可选参数：`--port <端口>`、`--no-open`（不自动打开浏览器）、`--config <配置文件路径>`。
+
+## 用法
+
+把代码贴进编辑器，左上角选语言。选中一段代码，或者把光标停在想知道的那一行，按 `Ctrl+I` 呼出 AI 面板直接提问；再按一次或按 `Esc` 收起。
+
+面板顶部的卡片写明这一问会带上什么：位置，以及是否附带整份代码。首轮会带，之后追问不再重复发；代码改过才会再发一次。回答可以中途停止，已经到的内容会保留。
+
+## 配置模型
+
+AI 问答需要一个 OpenAI 兼容接口的 key，写在 `peruse/config.toml` 里（Windows 在 `%APPDATA%` 下，Linux 在 `~/.config` 下，macOS 在 `~/Library/Application Support` 下）：
+
+```toml
+[llm]
+base_url = "https://open.bigmodel.cn/api/paas/v4"  # 可省略，这是默认值
+api_key = "<你的 key>"                              # 必填
+model = "glm-4.7-flash"                            # 可省略，这是默认值
+```
+
+key 只留在本机进程里，不会下发到页面。没有配置时编辑器照常可用，提问会提示去哪里补。换服务商只改这三项。
 
 ## 测试
 
 ```bash
 cargo test              # Rust 单元测试
 cd web && npm test      # 前端单元测试
-cd web && npm run e2e   # 端到端：重新构建前后端，用系统 Edge 跑真实的 peruse 二进制
+cd web && npm run e2e   # 端到端：重新构建前后端，用系统 Edge 跑真实的 peruse 进程
 ```
+
+端到端用例每次都会启动一个新的 `peruse`，并把模型上游换成进程内的假服务，不需要 key。
