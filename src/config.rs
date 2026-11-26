@@ -42,15 +42,12 @@ struct FileConfig {
     llm: LlmSection,
 }
 
-/// 只报位置和原因，不回显出错的那一行：那一行可能就是 `api_key = "..."`，
-/// 而这段文字会显示在页面里。
-fn describe_toml_error(text: &str, error: &toml::de::Error) -> String {
-    let Some(span) = error.span() else {
-        return error.message().to_string();
-    };
+/// 把错误的 `span` 起点换算成从 1 开始的行列；span 缺失或不在字符边界上时返回 None。
+fn position(text: &str, error: &toml::de::Error) -> Option<(usize, usize)> {
+    let span = error.span()?;
     let start = span.start.min(text.len());
     if !text.is_char_boundary(start) {
-        return error.message().to_string();
+        return None;
     }
     let before = &text[..start];
     let line = before.matches('\n').count() + 1;
@@ -61,7 +58,25 @@ fn describe_toml_error(text: &str, error: &toml::de::Error) -> String {
         .chars()
         .count()
         + 1;
-    format!("第 {line} 行第 {column} 列：{}", error.message())
+    Some((line, column))
+}
+
+/// 语法错误只报位置和原因。解析器的信息是固定文字，可以展示；但不能回显出错的那一行：
+/// 它可能就是 `api_key = "..."`，而这段文字会显示在页面里。
+fn describe_syntax_error(text: &str, error: &toml::de::Error) -> String {
+    match position(text, error) {
+        Some((line, column)) => format!("第 {line} 行第 {column} 列：{}", error.message()),
+        None => error.message().to_string(),
+    }
+}
+
+/// 结构错误只报位置，不带 serde 的信息：类型错误会把配置里的值格式化进去，
+/// 例如漏了引号的纯数字 key。
+fn describe_structure_error(text: &str, error: &toml::de::Error) -> String {
+    match position(text, error) {
+        Some((line, column)) => format!("第 {line} 行第 {column} 列的字段类型或名称不对"),
+        None => "缺少 [llm] 段，或字段类型不对".to_string(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -72,11 +87,19 @@ struct LlmSection {
 }
 
 /// 解析配置文件内容；`base_url`、`model` 可省略，`llm.api_key` 必填。
+///
+/// 分两步：先查语法，再按结构反序列化。错误信息里不会出现配置文件里的值。
 pub fn parse_config(text: &str) -> Result<LlmConfig, String> {
-    let parsed: FileConfig = toml::from_str(text).map_err(|error| {
+    let deserializer = toml::de::Deserializer::parse(text).map_err(|error| {
         format!(
             "配置文件不是合法的 TOML：{}",
-            describe_toml_error(text, &error)
+            describe_syntax_error(text, &error)
+        )
+    })?;
+    let parsed = FileConfig::deserialize(deserializer).map_err(|error| {
+        format!(
+            "配置文件结构与预期不符：{}",
+            describe_structure_error(text, &error)
         )
     })?;
     let api_key = parsed
@@ -156,6 +179,21 @@ mod tests {
 
         assert!(!error.contains("top-secret"), "{error}");
         assert!(error.contains("第 3 行"), "{error}");
+    }
+
+    #[test]
+    fn type_errors_do_not_echo_the_value_either() {
+        // 纯数字的 key 漏了引号，或者把 key 错写成了 llm 的值：
+        // serde 的类型错误会把配置里的值格式化进 message。
+        for text in ["[llm]\napi_key = 1234567890\n", "llm = \"top-secret\"\n"] {
+            let error = parse_config(text).unwrap_err();
+
+            assert!(
+                !error.contains("1234567890") && !error.contains("top-secret"),
+                "{error}"
+            );
+            assert!(error.contains("第 "), "{error}");
+        }
     }
 
     #[test]
