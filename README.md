@@ -4,6 +4,8 @@
 
 ## 运行
 
+前置：Rust 1.85+（edition 2024）、Node 20.19+ 或 22.12+；端到端测试用系统自带的 Edge。
+
 ```bash
 cd web && npm install && npm run build   # 前端构建到 web/dist
 cd .. && cargo run                       # 在仓库根目录启动，自动打开浏览器

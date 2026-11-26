@@ -71,3 +71,8 @@ body,
   background: var(--bar-bg);
   border-top: 1px solid var(--border);
 }
+
+.status-warning {
+  margin-left: 12px;
+  color: #e5c07b;
+}

@@ -10,7 +10,6 @@ interface CodeEditorProps {
 
 export function CodeEditor({ initialCode, language, onCodeChange }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const modelRef = useRef<monaco.editor.ITextModel | null>(null)
   // 编辑器只在挂载时创建一次，通过 ref 取最新的回调，避免实例持有过期的闭包。
   const onCodeChangeRef = useRef(onCodeChange)
@@ -33,7 +32,6 @@ export function CodeEditor({ initialCode, language, onCodeChange }: CodeEditorPr
       fontSize: 14,
       placeholder: '把代码粘贴到这里',
     })
-    editorRef.current = instance
     modelRef.current = model
     const subscription = instance.onDidChangeModelContent(() => {
       onCodeChangeRef.current(instance.getValue())

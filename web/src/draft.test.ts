@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadDraft, saveDraft, type Draft } from './draft'
+import { loadDraft, openStorage, saveDraft, type Draft } from './draft'
 
 describe('loadDraft', () => {
   it('没有存过草稿时返回 null', () => {
@@ -26,23 +26,41 @@ describe('loadDraft', () => {
 
     expect(loadDraft(storage)).toBeNull()
   })
+
+  it('读取存储本身抛异常时返回 null', () => {
+    const storage = {
+      getItem: () => {
+        throw new Error('SecurityError')
+      },
+    }
+
+    expect(loadDraft(storage)).toBeNull()
+  })
+
+  it('没有可用存储时返回 null', () => {
+    expect(loadDraft(null)).toBeNull()
+  })
 })
 
 describe('saveDraft', () => {
-  it('保存后能重新读出来', () => {
+  const draft: Draft = { code: 'fn main() {}', language: 'rust' }
+
+  function memoryStorage() {
     const entries = new Map<string, string>()
-    const storage = {
+    return {
       getItem: (key: string) => entries.get(key) ?? null,
       setItem: (key: string, value: string) => entries.set(key, value),
     }
-    const draft: Draft = { code: 'fn main() {}', language: 'rust' }
+  }
 
-    saveDraft(storage, draft)
+  it('保存成功时返回 true，并且能重新读出来', () => {
+    const storage = memoryStorage()
 
+    expect(saveDraft(storage, draft)).toBe(true)
     expect(loadDraft(storage)).toEqual(draft)
   })
 
-  it('存储写入失败时不抛异常', () => {
+  it('存储写入失败时返回 false 而不是抛异常', () => {
     const storage = {
       getItem: () => null,
       setItem: () => {
@@ -50,6 +68,26 @@ describe('saveDraft', () => {
       },
     }
 
-    expect(() => saveDraft(storage, { code: '', language: 'plaintext' })).not.toThrow()
+    expect(saveDraft(storage, draft)).toBe(false)
+  })
+
+  it('没有可用存储时返回 false', () => {
+    expect(saveDraft(null, draft)).toBe(false)
+  })
+})
+
+describe('openStorage', () => {
+  it('浏览器禁用站点存储时返回 null', () => {
+    const access = () => {
+      throw new DOMException('Access is denied for this document.', 'SecurityError')
+    }
+
+    expect(openStorage(access)).toBeNull()
+  })
+
+  it('存储可用时原样返回', () => {
+    const storage = { getItem: () => null } as unknown as Storage
+
+    expect(openStorage(() => storage)).toBe(storage)
   })
 })

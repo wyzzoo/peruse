@@ -7,11 +7,21 @@ export const DEFAULT_LANGUAGE = 'plaintext'
 
 const STORAGE_KEY = 'peruse.draft'
 
-/** 读取草稿；没存过或存的内容已损坏时返回 null，调用方回退到空草稿。 */
-export function loadDraft(storage: Pick<Storage, 'getItem'>): Draft | null {
-  const raw = storage.getItem(STORAGE_KEY)
-  if (raw === null) return null
+/** 取可用的本地存储。浏览器禁用站点存储时访问 localStorage 会抛异常，此时返回 null：不持久化，但不影响编辑。 */
+export function openStorage(access: () => Storage = () => window.localStorage): Storage | null {
   try {
+    return access()
+  } catch {
+    return null
+  }
+}
+
+/** 读取草稿；没存过、没有可用存储或存的内容已损坏时返回 null，调用方回退到空草稿。 */
+export function loadDraft(storage: Pick<Storage, 'getItem'> | null): Draft | null {
+  if (!storage) return null
+  try {
+    const raw = storage.getItem(STORAGE_KEY)
+    if (raw === null) return null
     const value: unknown = JSON.parse(raw)
     return isDraft(value) ? value : null
   } catch {
@@ -19,11 +29,14 @@ export function loadDraft(storage: Pick<Storage, 'getItem'>): Draft | null {
   }
 }
 
-export function saveDraft(storage: Pick<Storage, 'setItem'>, draft: Draft): void {
+/** 保存草稿并返回是否成功；失败（配额满、存储被禁用等）不影响编辑，由调用方提示用户。 */
+export function saveDraft(storage: Pick<Storage, 'setItem'> | null, draft: Draft): boolean {
+  if (!storage) return false
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(draft))
+    return true
   } catch {
-    // 存不下（配额满、隐私模式等）不影响编辑，只是刷新后草稿不再保留。
+    return false
   }
 }
 

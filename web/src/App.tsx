@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react'
-import { CodeEditor } from './editor/CodeEditor'
 import monaco from './editor/monaco'
-import { DEFAULT_LANGUAGE, loadDraft, saveDraft, type Draft } from './draft'
+import { CodeEditor } from './editor/CodeEditor'
+import {
+  DEFAULT_LANGUAGE,
+  loadDraft,
+  openStorage,
+  saveDraft,
+  type Draft,
+} from './draft'
 
 const EMPTY_DRAFT: Draft = { code: '', language: DEFAULT_LANGUAGE }
 const LANGUAGE_IDS = monaco.languages
@@ -10,12 +16,15 @@ const LANGUAGE_IDS = monaco.languages
   .sort()
 
 export default function App() {
+  // 存储只在挂载时取一次；取不到（浏览器禁用站点存储）时照常编辑，只是不持久化。
+  const [storage] = useState(() => openStorage())
   // 编辑器是代码的唯一事实来源，这里的 draft 只用于持久化和派生展示。
-  const [draft, setDraft] = useState<Draft>(() => loadDraft(localStorage) ?? EMPTY_DRAFT)
+  const [draft, setDraft] = useState<Draft>(() => loadDraft(storage) ?? EMPTY_DRAFT)
+  const [saveFailed, setSaveFailed] = useState(false)
 
   useEffect(() => {
-    saveDraft(localStorage, draft)
-  }, [draft])
+    setSaveFailed(!saveDraft(storage, draft))
+  }, [storage, draft])
 
   const lines = draft.code.split('\n').length
 
@@ -44,6 +53,7 @@ export default function App() {
       />
       <footer className="status" data-testid="status">
         {draft.language} · {lines} 行 · {draft.code.length} 字符
+        {saveFailed && <span className="status-warning">草稿未保存</span>}
       </footer>
     </div>
   )
