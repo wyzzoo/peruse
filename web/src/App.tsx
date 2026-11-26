@@ -53,17 +53,18 @@ export default function App() {
   }, [])
 
   // 在捕获阶段拦下 Ctrl+I，Monaco 自己的快捷键不会先吃到它。
+  // 面板已经开着时再按，是把焦点换成当前选中的位置，而不是把面板关掉：
+  // “换一处代码接着问”是高频动作，关闭交给 Esc 和 ✕。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isAskShortcut(event)) return
       event.preventDefault()
       event.stopPropagation()
-      if (panelOpen) setPanelOpen(false)
-      else openPanel()
+      openPanel()
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [panelOpen, openPanel])
+  }, [openPanel])
 
   const ask = useCallback(
     async (question: string) => {

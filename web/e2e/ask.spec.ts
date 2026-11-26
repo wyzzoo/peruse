@@ -144,3 +144,42 @@ test('流到一半出错时，已到的内容和错误原因都留着', async ({
   await expect(page.getByTestId('answer')).toHaveText('先到的一段。')
   await expect(page.getByTestId('chat-error')).toContainText('并发超限')
 })
+
+test('面板开着时再选别处按 Ctrl+I，焦点换成新位置，面板不关', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  const panel = page.getByTestId('ask-panel')
+  await expect(panel).toContainText('光标 第 1 行')
+
+  await page.locator('.view-line').nth(2).click()
+  await page.keyboard.press('Control+i')
+
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('光标 第 3 行')
+})
+
+test('输入法组字时按回车是确认候选词，不会把问题发出去', async ({ page, peruse, mockLlm }) => {
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  const input = page.getByTestId('question-input')
+  await input.fill('这')
+
+  // 模拟输入法组字过程中的回车：浏览器会给 keydown 标上 isComposing。
+  await input.evaluate((element) => {
+    element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }),
+    )
+  })
+
+  await page.waitForTimeout(300)
+  expect(mockLlm.requests).toHaveLength(0)
+  await expect(input).toHaveValue('这')
+
+  // 组字结束后同样的回车照常发送。
+  await input.evaluate((element) => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await expect(page.getByTestId('answer')).toContainText('这是回答的第一段。')
+})

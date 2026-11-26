@@ -95,6 +95,8 @@ export function AskPanel({
   }
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 输入法组字时的回车是“确认候选词”，不是发送。
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       submit()
