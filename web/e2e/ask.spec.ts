@@ -103,6 +103,26 @@ test('回答中途可以停止，已经到的内容保留', async ({ page, perus
   await expect.poll(() => mockLlm.aborted, { timeout: 5000 }).toBe(1)
 })
 
+test('上游一直不出字时停止，也会断开与上游的连接', async ({ page, peruse, mockLlm }) => {
+  // 第一块之后上游保持沉默（模型在思考），并且不结束响应。
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta('先到的一段。')],
+    holdOpen: true,
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await page.getByTestId('question-input').fill('讲讲')
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByTestId('answer')).toContainText('先到的一段。')
+  await page.getByTestId('stop-asking').click()
+
+  // 上游不会再发任何数据，所以只能是 peruse 主动断开了它。
+  await expect.poll(() => mockLlm.aborted, { timeout: 3000 }).toBe(1)
+})
+
 test('没配置模型时提问，得到明确的指引', async ({ page, unconfiguredPeruse }) => {
   await page.goto(unconfiguredPeruse.url)
   await page.locator('.view-lines').click()

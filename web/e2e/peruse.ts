@@ -23,8 +23,11 @@ export interface MockLlm {
   requests: unknown[]
   /** 回答还没发完就被对端断开的连接数：读者点“停止”后应该加一。 */
   aborted: number
-  /** 决定一次请求的响应：200 时 chunks 是逐块发出的 SSE 文本，否则是错误正文。 */
-  respond: (request: unknown) => { status: number; chunks: string[] }
+  /**
+   * 决定一次请求的响应：200 时 chunks 是逐块发出的 SSE 文本，否则是错误正文。
+   * holdOpen 表示发完之后不结束响应，模拟上游一直不出字（比如模型在思考）。
+   */
+  respond: (request: unknown) => { status: number; chunks: string[]; holdOpen?: boolean }
 }
 
 export interface RunningPeruse {
@@ -124,7 +127,7 @@ export const test = base.extend<{
         request.on('end', () => {
           const body: unknown = raw === '' ? null : JSON.parse(raw)
           llm.requests.push(body)
-          const { status, chunks } = llm.respond(body)
+          const { status, chunks, holdOpen = false } = llm.respond(body)
           response.writeHead(status, {
             'Content-Type': status === 200 ? 'text/event-stream' : 'application/json',
           })
@@ -138,15 +141,19 @@ export const test = base.extend<{
               if (!response.destroyed) response.write(chunk)
             }, index * CHUNK_GAP_MS)
           })
-          setTimeout(() => {
-            if (!response.destroyed) response.end()
-          }, chunks.length * CHUNK_GAP_MS)
+          if (!holdOpen) {
+            setTimeout(() => {
+              if (!response.destroyed) response.end()
+            }, chunks.length * CHUNK_GAP_MS)
+          }
         })
       })
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
       const { port } = server.address() as AddressInfo
       llm.baseUrl = `http://127.0.0.1:${port}/v1`
       await use(llm)
+      // holdOpen 的响应不会自己结束，收尾时主动断掉，免得 server.close 一直等。
+      server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
     },
     { scope: 'test' },
