@@ -75,9 +75,10 @@ fn describe_syntax_error(text: &str, error: &toml::de::Error) -> String {
 /// 例如漏了引号的纯数字 key。
 fn describe_structure_error(text: &str, error: &toml::de::Error) -> String {
     // toml 会给“缺少字段”这类本来没有位置的错误补上根表的区间 0..0，那并不是出错的地方；
-    // 真正的类型错误都带着出错的那个值的区间。
-    let isPlaceholder = matches!(error.span(), Some(span) if span.start == 0 && span.end == 0);
-    match if isPlaceholder {
+    // 真正的类型错误都带着出错的那个值的区间。前提是 llm 是唯一的必填顶层字段，
+    // 以后再加必填顶层字段时，缺它的提示也会落到下面这句兜底文案上。
+    let is_placeholder = matches!(error.span(), Some(span) if span.start == 0 && span.end == 0);
+    match if is_placeholder {
         None
     } else {
         position(text, error)
