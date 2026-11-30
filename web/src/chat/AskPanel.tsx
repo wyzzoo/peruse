@@ -127,33 +127,39 @@ export function AskPanel({
           新会话
         </button>
         <ul className="ask-history" data-testid="conversation-list">
-          {conversations.map((conversation) => (
-            <li key={conversation.id}>
-              <div
-                className={`ask-history-item${conversation.id === currentId ? ' is-active' : ''}`}
-                data-testid="conversation-item"
-              >
-                <button
-                  type="button"
-                  className="ask-history-open"
-                  title={conversationTitle(conversation)}
-                  onClick={() => onSelectConversation(conversation.id)}
-                  disabled={busy}
+          {conversations.map((conversation) => {
+            const title = conversationTitle(conversation)
+            const active = conversation.id === currentId
+            return (
+              <li key={conversation.id}>
+                <div
+                  className={`ask-history-item${active ? ' is-active' : ''}`}
+                  data-testid="conversation-item"
                 >
-                  {conversationTitle(conversation)}
-                </button>
-                <button
-                  type="button"
-                  className="ask-history-delete"
-                  aria-label="删除会话"
-                  onClick={() => onDeleteConversation(conversation.id)}
-                  disabled={busy}
-                >
-                  ✕
-                </button>
-              </div>
-            </li>
-          ))}
+                  <button
+                    type="button"
+                    className="ask-history-open"
+                    title={title}
+                    aria-current={active ? 'true' : undefined}
+                    onClick={() => onSelectConversation(conversation.id)}
+                    disabled={busy}
+                  >
+                    {title}
+                  </button>
+                  {/* 标签带上标题，读屏和键盘用户才分得出删的是哪一段。 */}
+                  <button
+                    type="button"
+                    className="ask-history-delete"
+                    aria-label={`删除会话“${title}”`}
+                    onClick={() => onDeleteConversation(conversation.id)}
+                    disabled={busy}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </li>
+            )
+          })})
         </ul>
       </aside>
 

@@ -317,3 +317,22 @@ test('可以删除不想要的会话', async ({ page, peruse }) => {
   await expect(page.getByTestId('conversation-list')).not.toContainText('删掉这一问')
   await expect(page.locator('.ask-question')).toHaveCount(0)
 })
+
+test('只用键盘也能删除会话', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await askAndWait(page, '用键盘删掉')
+
+  // 删除按钮平时藏着；键盘一路 Tab 过去时它要出现，并且能被按到。
+  await page.getByRole('button', { name: '新会话' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.ask-history-open')).toBeFocused()
+  await page.keyboard.press('Tab')
+  // 删除按钮的标签带上会话标题，读屏和这里都分得出删的是哪一段。
+  await expect(page.getByRole('button', { name: '删除会话“用键盘删掉”' })).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByTestId('conversation-list')).not.toContainText('用键盘删掉')
+  await expect(page.locator('.ask-question')).toHaveCount(0)
+})

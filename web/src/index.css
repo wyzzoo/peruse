@@ -164,7 +164,8 @@ button {
   cursor: default;
 }
 
-/* 删除按钮平时藏着，鼠标移到这一项上或键盘聚焦时才出现。 */
+/* 删除按钮平时藏着，鼠标移到这一项上、或键盘把焦点移进这一项时才出现。
+   不能只靠它自己的 :focus-visible：隐藏的元素进不了 Tab 顺序，永远聚焦不到。 */
 .ask-history-delete {
   visibility: hidden;
   padding: 2px 8px;
@@ -175,7 +176,7 @@ button {
 }
 
 .ask-history-item:hover .ask-history-delete,
-.ask-history-delete:focus-visible {
+.ask-history-item:focus-within .ask-history-delete {
   visibility: visible;
 }
 

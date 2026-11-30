@@ -8,6 +8,7 @@ import {
   newConversation,
   saveConversations,
   type Conversation,
+  type StoredConversations,
 } from './chat/conversations'
 import { LANGUAGE, needsSnapshot, type Focus, type Turn } from './chat/request'
 import { currentToken } from './chat/token'
@@ -27,13 +28,10 @@ export default function App() {
   // 编辑器是代码的唯一事实来源，这里的 draft 只用于持久化和派生展示。
   const [draft, setDraft] = useState<Draft>(() => loadDraft(storage) ?? EMPTY_DRAFT)
   const [draftSaveFailed, setDraftSaveFailed] = useState(false)
-  // 提问过的会话。currentId 为 null 表示一段还没提问的新会话：
+  // 提问过的会话，以及当前看的是哪一段。currentId 为 null 表示一段还没提问的新会话：
   // 它要到第一轮回答完成后才进入列表，所以列表里不会有空会话。
-  const [conversations, setConversations] = useState<Conversation[]>(
-    () => loadConversations(storage).items,
-  )
-  const [currentId, setCurrentId] = useState<string | null>(
-    () => loadConversations(storage).currentId,
+  const [history, setHistory] = useState<StoredConversations>(() =>
+    loadConversations(storage),
   )
   const [conversationsSaveFailed, setConversationsSaveFailed] = useState(false)
 
@@ -56,15 +54,15 @@ export default function App() {
   // 会话一有变化就落盘：切换、新建、删除、回答完成都走这里。
   const commit = useCallback(
     (items: Conversation[], id: string | null) => {
-      setConversations(items)
-      setCurrentId(id)
+      setHistory({ currentId: id, items })
       setConversationsSaveFailed(!saveConversations(storage, { currentId: id, items }))
     },
     [storage],
   )
 
-  const turns =
-    conversations.find((conversation) => conversation.id === currentId)?.turns ?? NO_TURNS
+  const conversations = history.items
+  const currentId = history.currentId
+  const turns = conversations.find((conversation) => conversation.id === currentId)?.turns ?? NO_TURNS
 
   const openPanel = useCallback(() => {
     // 焦点在呼出的那一刻从编辑器取：读者按 Ctrl+I 时选中的就是想问的。
@@ -96,6 +94,9 @@ export default function App() {
         focus,
         code: needsSnapshot(turns, code) ? { language: LANGUAGE, text: code } : null,
       }
+      // 如果这是一段新会话的第一轮，回答完成后用它来建会话。id 在发请求前就生成好，
+      // 归档的那一步就不会有会抛异常的步骤。
+      const fresh = newConversation()
       const controller = new AbortController()
       abortRef.current = controller
       setError(null)
@@ -133,9 +134,11 @@ export default function App() {
         abortRef.current = null
         if (answer !== '') {
           const completed: Turn = { ...turn, answer }
+          // conversations 和 currentId 是发请求那一刻的值。它们只在 commit 里改变，
+          // 而回答进行中面板禁用了切换、新建和删除，所以归档时它们没有变过。
           if (currentId === null) {
             // 这是一段新会话的第一轮：回答完成，它才进入列表。
-            const conversation: Conversation = { ...newConversation(), turns: [completed] }
+            const conversation: Conversation = { ...fresh, turns: [completed] }
             commit(appendConversation(conversations, conversation), conversation.id)
           } else {
             commit(
@@ -181,6 +184,7 @@ export default function App() {
     // 删掉的正是当前会话时，回到一段还没提问的新会话。
     const remaining = conversations.filter((conversation) => conversation.id !== id)
     commit(remaining, currentId === id ? null : currentId)
+    setError(null)
   }
 
   const lines = draft.code.split('\n').length

@@ -68,6 +68,46 @@ describe('loadConversations', () => {
     expect(loadConversations(storage).currentId).toBeNull()
   })
 
+  it('带着选区焦点和代码快照的轮次原样读回', () => {
+    const storage = memoryStorage()
+    const items: Conversation[] = [
+      {
+        id: 'a',
+        createdAt: 1,
+        turns: [
+          {
+            question: '选中了什么',
+            focus: { kind: 'selection', startLine: 2, endLine: 5 },
+            code: { language: 'rust', text: 'fn main() {}' },
+            answer: '回答',
+          },
+        ],
+      },
+    ]
+    saveConversations(storage, { currentId: 'a', items })
+
+    expect(loadConversations(storage)).toEqual({ currentId: 'a', items })
+  })
+
+  it('焦点或代码快照结构不对的轮次，所在的会话被丢掉', () => {
+    const items: unknown[] = [
+      conversation('a', ['好的']),
+      {
+        id: 'b',
+        createdAt: 1,
+        turns: [{ question: '坏焦点', focus: { kind: 'selection', startLine: 1 }, code: null }],
+      },
+      {
+        id: 'c',
+        createdAt: 1,
+        turns: [{ question: '坏快照', focus: null, code: { language: 'rust' } }],
+      },
+    ]
+    const storage = { getItem: () => JSON.stringify({ currentId: null, items }) }
+
+    expect(loadConversations(storage).items.map((item) => item.id)).toEqual(['a'])
+  })
+
   it('没有可用存储时得到空列表', () => {
     expect(loadConversations(null)).toEqual({ currentId: null, items: [] })
   })
