@@ -66,7 +66,7 @@ async fn handler(
     let payload = json!({
         "model": llm.model,
         "stream": true,
-        "messages": build_messages(&request.history, &request.turn),
+        "messages": build_messages(&request.history, &request.turn, request.mode),
     });
     let upstream = match state
         .http
@@ -284,8 +284,12 @@ mod tests {
         assert_eq!(recorded[0].body["model"], "test-model");
         assert_eq!(recorded[0].body["stream"], true);
         let request: ChatRequest = serde_json::from_value(sample_request()).unwrap();
-        let expected =
-            serde_json::to_value(build_messages(&request.history, &request.turn)).unwrap();
+        let expected = serde_json::to_value(build_messages(
+            &request.history,
+            &request.turn,
+            request.mode,
+        ))
+        .unwrap();
         assert_eq!(recorded[0].body["messages"], expected);
     }
 

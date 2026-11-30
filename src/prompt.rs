@@ -20,6 +20,20 @@ pub struct CodeSnapshot {
     pub text: String,
 }
 
+/// 这一轮是提问还是改代码。提问时模型解释代码；改代码时模型只输出代码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Ask,
+    Edit,
+}
+
+impl Default for Mode {
+    fn default() -> Self {
+        Self::Ask
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
@@ -29,6 +43,8 @@ pub struct Turn {
     pub code: Option<CodeSnapshot>,
     /// 历史轮次里模型的回答；本轮提问时还没有。
     pub answer: Option<String>,
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,6 +52,9 @@ pub struct Turn {
 pub struct ChatRequest {
     pub history: Vec<Turn>,
     pub turn: Turn,
+    /// 旧版前端不带这个字段，按提问处理。
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 /// OpenAI 兼容接口里的一条消息。
@@ -53,16 +72,29 @@ const SYSTEM_PROMPT: &str = "你是代码阅读助手，帮读者理解贴进来
 - 先直接回答被问到的那一点，再按需要补充背景；不要大段复述读者已经能看到的代码。
 - 资料不足时直说，不要猜测。";
 
+const EDIT_SYSTEM_PROMPT: &str =
+    "你是 Rust 教学助手，帮读者修改代码。读者以学习为目的，代码要尽量简练。
+
+要求：
+- 只保留达成要求所必需的部分，不加用不到的抽象、错误处理和注释。
+- 优先只用标准库；读者明确要求时才用其他库，并在代码第一行用注释写明需要在 Cargo.toml 里添加的依赖。
+- 保留读者没有要求改动的部分，不要顺手重排或改写。
+- 只输出一个 rust 代码块，代码块之外不要有任何解释。";
+
 /// 把历史轮次和本轮提问拼成发给模型的消息序列。
-pub fn build_messages(history: &[Turn], turn: &Turn) -> Vec<Message> {
+pub fn build_messages(history: &[Turn], turn: &Turn, mode: Mode) -> Vec<Message> {
     let mut messages = vec![Message {
         role: "system",
-        content: SYSTEM_PROMPT.to_string(),
+        content: match mode {
+            Mode::Ask => SYSTEM_PROMPT,
+            Mode::Edit => EDIT_SYSTEM_PROMPT,
+        }
+        .to_string(),
     }];
     for (index, past) in history.iter().enumerate() {
         messages.push(Message {
             role: "user",
-            content: render_turn(past, index > 0),
+            content: render_turn(past, past.mode, index > 0),
         });
         if let Some(answer) = &past.answer {
             messages.push(Message {
@@ -73,13 +105,14 @@ pub fn build_messages(history: &[Turn], turn: &Turn) -> Vec<Message> {
     }
     messages.push(Message {
         role: "user",
-        content: render_turn(turn, !history.is_empty()),
+        content: render_turn(turn, mode, !history.is_empty()),
     });
     messages
 }
 
 /// `is_resend`：这份代码是不是对已有对话的更新（而不是开场的完整代码）。
-fn render_turn(turn: &Turn, is_resend: bool) -> String {
+/// `mode`：这一轮是提问还是改代码。
+fn render_turn(turn: &Turn, mode: Mode, is_resend: bool) -> String {
     let mut content = String::new();
     if let Some(code) = &turn.code {
         let intro = if is_resend {
@@ -93,26 +126,46 @@ fn render_turn(turn: &Turn, is_resend: bool) -> String {
             number_lines(&code.text)
         ));
     }
-    match &turn.focus {
-        Some(Focus::Selection {
-            start_line,
-            end_line,
-        }) => {
-            let lines = if start_line == end_line {
-                format!("第 {start_line} 行")
-            } else {
-                format!("第 {start_line}–{end_line} 行")
-            };
-            content.push_str(&format!("【焦点】选中的是{lines}。\n"));
+    match mode {
+        Mode::Ask => {
+            match &turn.focus {
+                Some(Focus::Selection {
+                    start_line,
+                    end_line,
+                }) => content.push_str(&format!(
+                    "【焦点】选中的是{}。\n",
+                    describe_lines(*start_line, *end_line)
+                )),
+                Some(Focus::Line { line }) => {
+                    content.push_str(&format!("【焦点】光标停在第 {line} 行。\n"))
+                }
+                None => {}
+            }
+            content.push_str("【问题】");
         }
-        Some(Focus::Line { line }) => {
-            content.push_str(&format!("【焦点】光标停在第 {line} 行。\n"))
-        }
-        None => {}
+        // 改代码时只有“有没有选区”有意义：有就只替换选中的行，没有就输出完整文件。
+        Mode::Edit => match &turn.focus {
+            Some(Focus::Selection {
+                start_line,
+                end_line,
+            }) => content.push_str(&format!(
+                "【改代码要求】只输出替换{}的代码：",
+                describe_lines(*start_line, *end_line)
+            )),
+            _ => content.push_str("【改代码要求】输出完整的文件："),
+        },
     }
-    content.push_str("【问题】");
     content.push_str(&turn.question);
     content
+}
+
+/// 选中的是“第 N 行”还是“第 N–M 行”。
+fn describe_lines(start_line: usize, end_line: usize) -> String {
+    if start_line == end_line {
+        format!("第 {start_line} 行")
+    } else {
+        format!("第 {start_line}–{end_line} 行")
+    }
 }
 
 fn number_lines(text: &str) -> String {
@@ -133,6 +186,7 @@ mod tests {
             focus,
             code,
             answer: None,
+            mode: Mode::Ask,
         }
     }
 
@@ -151,7 +205,7 @@ mod tests {
             Some(code),
         );
 
-        let messages = build_messages(&[], &turn);
+        let messages = build_messages(&[], &turn, Mode::Ask);
 
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].role, "system");
@@ -181,10 +235,11 @@ mod tests {
             focus: None,
             code: Some(snapshot("let a = 1;\r\n")),
             answer: Some("定义了一个变量。".to_string()),
+            mode: Mode::Ask,
         };
         let follow_up = turn("那第 1 行的分号呢？", Some(Focus::Line { line: 1 }), None);
 
-        let messages = build_messages(&[first], &follow_up);
+        let messages = build_messages(&[first], &follow_up, Mode::Ask);
 
         let roles: Vec<_> = messages.iter().map(|message| message.role).collect();
         assert_eq!(roles, ["system", "user", "assistant", "user"]);
@@ -208,10 +263,11 @@ mod tests {
             focus: None,
             code: Some(snapshot("let a = 1;")),
             answer: Some("定义了一个变量。".to_string()),
+            mode: Mode::Ask,
         };
         let second = turn("现在呢？", None, Some(snapshot("let a = 2;")));
 
-        let messages = build_messages(&[first], &second);
+        let messages = build_messages(&[first], &second, Mode::Ask);
 
         assert!(
             messages[3]
@@ -232,7 +288,7 @@ mod tests {
             None,
         );
 
-        let messages = build_messages(&[], &turn);
+        let messages = build_messages(&[], &turn, Mode::Ask);
 
         assert_eq!(
             messages[1].content,
@@ -258,5 +314,78 @@ mod tests {
         );
         assert!(request.turn.code.is_none());
         assert!(request.turn.answer.is_none());
+    }
+
+    #[test]
+    fn edit_mode_asks_for_the_whole_file_when_nothing_is_selected() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"mode":"edit","history":[],"turn":{"question":"生成一个最简的 hello world"}}"#,
+        )
+        .unwrap();
+
+        let messages = build_messages(&request.history, &request.turn, request.mode);
+
+        assert_eq!(request.mode, Mode::Edit);
+        // 改代码用另一套提示词：代码要简练，而且只输出代码。
+        assert!(
+            messages[0].content.contains("简练"),
+            "{}",
+            messages[0].content
+        );
+        assert!(messages[0].content.contains("只输出一个 rust 代码块"));
+        assert!(!messages[0].content.contains("看懂它"));
+        assert_eq!(
+            messages[1].content,
+            "【改代码要求】输出完整的文件：生成一个最简的 hello world"
+        );
+    }
+
+    #[test]
+    fn edit_mode_asks_only_for_the_selected_lines() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"mode":"edit","history":[],"turn":{"question":"改成用迭代器","focus":{"kind":"selection","startLine":2,"endLine":3}}}"#,
+        )
+        .unwrap();
+
+        let messages = build_messages(&request.history, &request.turn, request.mode);
+
+        assert_eq!(
+            messages[1].content,
+            "【改代码要求】只输出替换第 2–3 行的代码：改成用迭代器"
+        );
+    }
+
+    #[test]
+    fn edit_turns_in_history_are_labelled_as_change_requests() {
+        let first = Turn {
+            question: "生成一个 hello world".to_string(),
+            focus: None,
+            code: None,
+            answer: Some("```rust\nfn main() {}\n```".to_string()),
+            mode: Mode::Edit,
+        };
+        let follow_up = turn("这里为什么不用返回值？", None, None);
+
+        let messages = build_messages(&[first], &follow_up, Mode::Ask);
+
+        assert_eq!(
+            messages[1].content,
+            "【改代码要求】输出完整的文件：生成一个 hello world"
+        );
+        assert_eq!(messages[2].content, "```rust\nfn main() {}\n```");
+        assert!(
+            messages[3]
+                .content
+                .ends_with("【问题】这里为什么不用返回值？")
+        );
+    }
+
+    #[test]
+    fn mode_defaults_to_asking_when_the_request_does_not_say() {
+        let request: ChatRequest =
+            serde_json::from_str(r#"{"history":[],"turn":{"question":"这行？"}}"#).unwrap();
+
+        assert_eq!(request.mode, Mode::Ask);
+        assert_eq!(request.turn.mode, Mode::Ask);
     }
 }
