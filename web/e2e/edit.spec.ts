@@ -279,6 +279,29 @@ test('改代码：修改应用之后继续提问，会带上带行号的新代�
   expect(followUp.messages[3].content).toContain('   1| fn main() {}')
 })
 
+test('改代码：代码块带着缩进时（比如放在列表项里），去掉缩进再应用', async ({
+  page,
+  peruse,
+  mockLlm,
+}) => {
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [
+      textDelta('  ```rust\n'),
+      textDelta('  fn main() {\n      println!("hi");\n  }\n'),
+      textDelta('  ```'),
+      STREAM_END,
+    ],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+
+  await expect.poll(() => editorText(page)).toBe('fn main() {\n    println!("hi");\n}')
+})
+
 test('改代码：在面板里撤销修改后继续提问，不重复发送代码', async ({ page, peruse, mockLlm }) => {
   mockLlm.respond = () => codeAnswer('fn main() {}\n')
   await page.goto(peruse.url)

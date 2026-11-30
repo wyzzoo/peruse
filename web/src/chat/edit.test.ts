@@ -80,6 +80,22 @@ describe('extractCode', () => {
     expect(extractCode('```rust\nfn main() {}\n   ```\n后面的话。')).toEqual(closed('fn main() {}'))
   })
 
+  it('代码块放在列表项里时，去掉围栏的缩进，代码保持原来的相对缩进', () => {
+    const answer = '  ```rust\n  fn main() {\n      println!("hi");\n  }\n  ```\n'
+
+    expect(extractCode(answer)).toEqual(closed('fn main() {\n    println!("hi");\n}'))
+  })
+
+  it('闭合围栏前的制表符不算缩进：那一行是代码的一部分', () => {
+    const answer = '```rust\nfn a() {}\n\t```\nfn b() {}\n```'
+
+    expect(extractCode(answer)).toEqual(closed('fn a() {}\n\t```\nfn b() {}'))
+  })
+
+  it('开头的围栏不在行首时不算代码块，和面板按 Markdown 显示出来的代码块一致', () => {
+    expect(extractCode('修改如下：```rust\nfn main() {}\n```')).toBeNull()
+  })
+
   it('跳过其他语言的代码块，取 rust 代码块', () => {
     const answer = '```toml\nlibc = "0.2"\n```\n\n```rust\nuse libc::*;\n```'
 

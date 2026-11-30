@@ -10,9 +10,10 @@ export interface ExtractedCode {
   ambiguous: boolean
 }
 
-// 一个代码块：开头的围栏和可选的语言标注，到行首的闭合围栏或回答末尾为止。
-// 闭合围栏必须在行首（前面最多三个空格，同 Markdown）：代码中间出现三个反引号（比如字符串字面量）不算结束。
-const CODE_BLOCK = /```([^\r\n]*)\r?\n([\s\S]*?)(^[ \t]{0,3}```[ \t]*$|(?![\s\S]))/gm
+// 一个代码块，和 Markdown 的围栏代码块一致：行首的围栏（前面最多三个空格的缩进）和可选的
+// 语言标注，到行首的闭合围栏或回答末尾为止。闭合围栏必须在行首：代码中间出现三个反引号
+// （比如字符串字面量）不算结束。制表符不算缩进。
+const CODE_BLOCK = /^( {0,3})```([^\r\n]*)\r?\n([\s\S]*?)(^ {0,3}```[ \t]*$|(?![\s\S]))/gm
 
 /** 围栏的语言标注是不是 rust。大小写和附加选项（如 `rust,no_run`）不影响。 */
 const RUST_TAG = /^rust(?:[\s,]|$)/i
@@ -25,15 +26,25 @@ const RUST_TAG = /^rust(?:[\s,]|$)/i
 export function extractCode(answer: string): ExtractedCode | null {
   let found: ExtractedCode | null = null
   for (const match of answer.matchAll(CODE_BLOCK)) {
-    const tagged = match[1].trim()
+    const tagged = match[2].trim()
     if (tagged !== '' && !RUST_TAG.test(tagged)) continue
     // 围栏里的代码以换行结尾是常态，应用时不需要它。
-    const code = match[2].replace(/(?:\r?\n)+$/, '')
+    const code = withoutIndent(match[3], match[1].length).replace(/(?:\r?\n)+$/, '')
     if (code === '') continue
     if (found) return { ...found, ambiguous: true }
-    found = { code, closed: match[3] !== '', ambiguous: false }
+    found = { code, closed: match[4] !== '', ambiguous: false }
   }
   return found
+}
+
+/** 去掉代码块在回答里的缩进（比如放在列表项里时）：每行最多去掉 indent 个前导空格，同 Markdown。 */
+function withoutIndent(code: string, indent: number): string {
+  if (indent === 0) return code
+  const leading = new RegExp(`^ {1,${indent}}`)
+  return code
+    .split('\n')
+    .map((line) => line.replace(leading, ''))
+    .join('\n')
 }
 
 /** 要写进编辑器的代码：替换整份代码时保留文末换行，替换选中的行时不带换行。 */
