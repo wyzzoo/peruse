@@ -34,6 +34,16 @@ impl Default for Mode {
     }
 }
 
+/// 一次改代码的修改最后有没有进编辑器。只有历史轮次才带。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EditState {
+    Applied,
+    Undone,
+    Unapplied,
+    NoCode,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
@@ -47,6 +57,9 @@ pub struct Turn {
     /// `ChatRequest::mode` 为准，因为它同时决定系统提示词，两者不能自相矛盾。
     #[serde(default)]
     pub mode: Mode,
+    /// 改代码轮次的修改最后有没有被应用；提问轮次没有。
+    #[serde(default)]
+    pub edit: Option<EditState>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,14 +92,18 @@ const EDIT_SYSTEM_PROMPT: &str =
 
 要求：
 - 只保留达成要求所必需的部分，不加用不到的抽象、错误处理和注释。
-- 优先只用标准库；读者明确要求时才用其他库，并在代码第一行用注释写明需要在 Cargo.toml 里添加的依赖。
+- 优先只用标准库；读者明确要求时才用其他库，并在代码块第一行用注释写明需要在 Cargo.toml 里添加的依赖。
 - 不要顺手重排或改写读者没有要求改动的部分。
 - 读者会把你输出的代码原样放进编辑器，所以：
   - 只输出一个 rust 代码块，代码块之外不要有任何解释。
   - 代码块里不要带行号、省略号，也不要带只用来说明上下文的无关代码。
   - 读者让你输出完整文件时，给出完整的文件。
-  - 读者让你替换某几行时，代码块里只放这几行替换后的内容；行数可以和原来不同，保持原有的缩进。
-- 如果要求不清楚或做不到，用一两句话说明原因，不要输出代码块。";
+  - 读者让你替换某几行时，代码块里只放这几行替换后的内容，行数可以和原来不同；缩进按 | 后面的内容原样保留，不要带 | 和它前面的内容。
+- 如果要求不清楚、做不到，或者必须改动这几行之外的代码才能完成，用一两句话说明原因和还要改哪里，不要输出代码块。";
+
+/// 加在历史里没有生效的改代码回答后面，告诉模型这次修改不算数。
+const NOT_APPLIED_NOTE: &str =
+    "\n\n（这次修改没有被应用，或者应用后又被撤销了。之后给出的完整代码才是当前的代码。）";
 
 /// 把历史轮次和本轮提问拼成发给模型的消息序列。
 pub fn build_messages(history: &[Turn], turn: &Turn, mode: Mode) -> Vec<Message> {
@@ -104,9 +121,15 @@ pub fn build_messages(history: &[Turn], turn: &Turn, mode: Mode) -> Vec<Message>
             content: render_turn(past, past.mode, index > 0),
         });
         if let Some(answer) = &past.answer {
+            let mut content = answer.clone();
+            // 模型不知道自己给的代码读者用没用。修改没生效时要告诉它，
+            // 不然它会以为代码已经是改过的样子。
+            if matches!(past.edit, Some(EditState::Undone | EditState::Unapplied)) {
+                content.push_str(NOT_APPLIED_NOTE);
+            }
             messages.push(Message {
                 role: "assistant",
-                content: answer.clone(),
+                content,
             });
         }
     }
@@ -150,17 +173,23 @@ fn render_turn(turn: &Turn, mode: Mode, is_resend: bool) -> String {
             }
             content.push_str("【问题】");
         }
-        // 改代码时只有“有没有选区”有意义：有就只替换选中的行，没有就输出完整文件。
-        Mode::Edit => match &turn.focus {
-            Some(Focus::Selection {
-                start_line,
-                end_line,
-            }) => content.push_str(&format!(
-                "【改代码要求】只输出替换{}的代码：",
-                describe_lines(*start_line, *end_line)
-            )),
-            _ => content.push_str("【改代码要求】输出完整的文件："),
-        },
+        // 改代码时只有“有没有选区”决定替换范围：有就只替换选中的行，没有就输出完整文件。
+        // 没有选区时仍把光标行告诉模型，读者可能说“改这一行”。
+        Mode::Edit => {
+            if let Some(Focus::Line { line }) = &turn.focus {
+                content.push_str(&format!("【焦点】光标停在第 {line} 行。\n"));
+            }
+            match &turn.focus {
+                Some(Focus::Selection {
+                    start_line,
+                    end_line,
+                }) => content.push_str(&format!(
+                    "【改代码要求】只输出替换{}的代码：",
+                    describe_lines(*start_line, *end_line)
+                )),
+                _ => content.push_str("【改代码要求】输出完整的文件："),
+            }
+        }
     }
     content.push_str(&turn.question);
     content
@@ -194,6 +223,7 @@ mod tests {
             code,
             answer: None,
             mode: Mode::Ask,
+            edit: None,
         }
     }
 
@@ -243,6 +273,7 @@ mod tests {
             code: Some(snapshot("let a = 1;\r\n")),
             answer: Some("定义了一个变量。".to_string()),
             mode: Mode::Ask,
+            edit: None,
         };
         let follow_up = turn("那第 1 行的分号呢？", Some(Focus::Line { line: 1 }), None);
 
@@ -271,6 +302,7 @@ mod tests {
             code: Some(snapshot("let a = 1;")),
             answer: Some("定义了一个变量。".to_string()),
             mode: Mode::Ask,
+            edit: None,
         };
         let second = turn("现在呢？", None, Some(snapshot("let a = 2;")));
 
@@ -370,6 +402,7 @@ mod tests {
             code: None,
             answer: Some("```rust\nfn main() {}\n```".to_string()),
             mode: Mode::Edit,
+            edit: None,
         };
         let follow_up = turn("这里为什么不用返回值？", None, None);
 
@@ -409,12 +442,19 @@ mod tests {
         // 前端会把代码块原样写进编辑器：替换几行时，里面只能放这几行替换后的内容。
         assert!(system.contains("只放这几行替换后的内容"), "{system}");
         assert!(system.contains("不要带行号"), "{system}");
+        // 选区不够用时不能自己改成输出整份文件，因为前端会把它拼进选区。
+        assert!(system.contains("这几行之外的代码"), "{system}");
         // 做不到时说明原因，不要硬给一份代码。
         assert!(system.contains("不要输出代码块"), "{system}");
+        // 输入的每行前面有“   N| ”，缩进不能把它也算进去。
+        assert!(system.contains("不要带 | 和它前面的内容"), "{system}");
+        // 替换几行时依赖注释只能落在代码块开头，而不是文件开头。
+        assert!(system.contains("代码块第一行"), "{system}");
     }
 
     #[test]
-    fn edit_mode_treats_a_cursor_line_as_no_selection() {
+    fn edit_mode_still_tells_the_model_where_the_cursor_is() {
+        // 只把光标停在某一行说“改这一行”时，模型仍然替换整份文件，但得知道是哪一行。
         let request: ChatRequest = serde_json::from_str(
             r#"{"mode":"edit","history":[],"turn":{"question":"精简一下","focus":{"kind":"line","line":2}}}"#,
         )
@@ -424,7 +464,7 @@ mod tests {
 
         assert_eq!(
             messages[1].content,
-            "【改代码要求】输出完整的文件：精简一下"
+            "【焦点】光标停在第 2 行。\n【改代码要求】输出完整的文件：精简一下"
         );
     }
 
@@ -437,6 +477,12 @@ mod tests {
 
         let messages = build_messages(&request.history, &request.turn, request.mode);
 
+        // 系统提示词和用户消息都按请求级的 mode 来，两者不自相矛盾。
+        assert!(
+            messages[0].content.contains("简练"),
+            "{}",
+            messages[0].content
+        );
         assert_eq!(messages[1].content, "【改代码要求】输出完整的文件：改一下");
     }
 
@@ -450,5 +496,27 @@ mod tests {
         let messages = build_messages(&request.history, &request.turn, request.mode);
 
         assert_eq!(messages[1].content, "【问题】之前的问题");
+    }
+
+    #[test]
+    fn history_edit_turns_that_were_not_applied_say_so() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"history":[
+                {"question":"改成用迭代器","focus":null,"code":null,"answer":"```rust\nvalues.iter().sum()\n```","mode":"edit","edit":"undone"},
+                {"question":"再来一次","focus":null,"code":null,"answer":"```rust\nvalues.iter().sum()\n```","mode":"edit","edit":"applied"}
+            ],"turn":{"question":"现在呢？"}}"#,
+        )
+        .unwrap();
+
+        let messages = build_messages(&request.history, &request.turn, request.mode);
+
+        // 撤销过的修改：模型要知道它没有生效，不然会以为代码已经是改过的样子。
+        assert!(
+            messages[2].content.ends_with(NOT_APPLIED_NOTE),
+            "{}",
+            messages[2].content
+        );
+        // 生效的修改不加说明。
+        assert_eq!(messages[4].content, "```rust\nvalues.iter().sum()\n```");
     }
 }
