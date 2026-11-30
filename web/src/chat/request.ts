@@ -27,7 +27,7 @@ export type EditState = 'applied' | 'undone' | 'unapplied' | 'no-code'
 export interface Turn {
   question: string
   focus: Focus | null
-  /** 只在会话首轮、或代码自上一轮之后有改动时携带。 */
+  /** 只在模型认为的代码和编辑器不一致时携带：会话首轮、读者改过代码，或者撤销了一次修改。 */
   code: CodeSnapshot | null
   /** 已完成轮次的回答；正在回答中的一轮还没有。 */
   answer?: string
@@ -48,12 +48,6 @@ export interface EditorSelection {
   endLineNumber: number
   startColumn: number
   endColumn: number
-}
-
-/** 整份代码只在会话首轮、或代码自上次发出后有改动时才随请求带一次：既不重复计费，行号也能和读者看到的一致。 */
-export function needsSnapshot(history: Turn[], codeText: string): boolean {
-  const lastSent = history.findLast((turn) => turn.code !== null)?.code?.text
-  return lastSent !== codeText
 }
 
 /** 有选区就是选中的整行，否则是光标所在行。 */

@@ -11,12 +11,12 @@ import {
   type StoredConversations,
 } from './chat/conversations'
 import {
-  needsResendAfterEdit,
+  needsSnapshot,
   replacementFor,
   resolveEdit,
   selectionLines,
 } from './chat/edit'
-import { LANGUAGE, needsSnapshot, type Focus, type Mode, type Turn } from './chat/request'
+import { LANGUAGE, type Focus, type Mode, type Turn } from './chat/request'
 import { currentToken } from './chat/token'
 import { loadDraft, openStorage, saveDraft, type Draft } from './draft'
 
@@ -114,11 +114,8 @@ export default function App() {
       const turn: Turn = {
         question,
         focus,
-        // 上一次改代码没有被应用时，模型记忆里的代码已经不对了：即使代码和上次发送时相同，也要重发。
-        code:
-          needsSnapshot(turns, code) || needsResendAfterEdit(turns)
-            ? { language: LANGUAGE, text: code }
-            : null,
+        // 模型认为的代码和编辑器里的不一致时（读者改过，或者撤销了一次修改）才重发整份代码。
+        code: needsSnapshot(turns, code) ? { language: LANGUAGE, text: code } : null,
         mode,
       }
       // 如果这是一段新会话的第一轮，回答完成后用它来建会话。id 在发请求前就生成好，
@@ -314,7 +311,7 @@ export default function App() {
           mode={mode}
           onModeChange={setMode}
           canUndoIndex={undoable?.conversationId === currentId ? undoable.index : null}
-          willAttachCode={needsSnapshot(turns, draft.code) || needsResendAfterEdit(turns)}
+          willAttachCode={needsSnapshot(turns, draft.code)}
           codeLines={lines}
           error={error}
           onClose={closePanel}

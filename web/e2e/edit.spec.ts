@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, STREAM_END, test, textDelta, type UpstreamRequest } from './peruse'
+import { expect, sse, STREAM_END, test, textDelta, type UpstreamRequest } from './peruse'
 
 const CODE = 'fn main() {\n    println!("hi");\n}\n'
 const CODE_VISIBLE = CODE.trimEnd()
@@ -191,4 +191,121 @@ test('改代码：读者自己改过代码后，撤销按钮不再出现', async
   // 撤销栈的顶端现在是读者自己的输入，不能再一键撤销那次修改。
   await expect(page.getByRole('button', { name: '撤销这次修改' })).toHaveCount(0)
   await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
+})
+
+test('改代码：回答中途出错时保留真正的原因', async ({ page, peruse, mockLlm }) => {
+  // 已经到了几个字但还没有代码块，然后上游报错。
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [
+      textDelta('好的，'),
+      sse(JSON.stringify({ error: { code: '1302', message: '并发超限' } })),
+    ],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+
+  await expect(page.getByTestId('chat-error')).toHaveText('并发超限')
+  await expect(page.getByTestId('edit-state')).toHaveText('没有自动应用')
+  expect(await editorText(page)).toBe(CODE_VISIBLE)
+})
+
+test('改代码：回答里有不止一个代码块时不自动应用', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta('```rust\nfn a() {}\n```\n\n```rust\nfn b() {}\n```'), STREAM_END],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '随便改改')
+  await waitForAnswer(page)
+
+  await expect(page.getByTestId('edit-state')).toHaveText('没有自动应用')
+  await expect(page.getByTestId('chat-error')).toHaveText('回答里有不止一个代码块，没有自动应用。')
+  expect(await editorText(page)).toBe(CODE_VISIBLE)
+})
+
+test('改代码：代码块的标注带大小写和选项时也认得出', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta('```Rust,no_run\n'), textDelta('fn main() {}\n'), textDelta('\n```'), STREAM_END],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+
+  await expect.poll(() => editorText(page)).toBe('fn main() {}')
+  await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
+})
+
+test('改代码：代码里出现三个反引号时不会被截断', async ({ page, peruse, mockLlm }) => {
+  const generated = 'fn main() {\n    println!("```");\n}\n'
+  mockLlm.respond = () => codeAnswer(generated)
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+
+  await expect.poll(() => editorText(page)).toBe(generated.trimEnd())
+})
+
+test('改代码：在面板里撤销修改后继续提问，不重复发送代码', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => codeAnswer('fn main() {}\n')
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+  await page.getByRole('button', { name: '撤销这次修改' }).click()
+  await expect.poll(() => editorText(page)).toBe(CODE_VISIBLE)
+
+  // 代码和模型上次看到的一样；那次修改没有生效，模型从历史里就看得出来。
+  await expect(page.getByTestId('context-card')).toContainText('沿用之前发送的代码')
+  await page.getByRole('radio', { name: '提问' }).click()
+  await page.getByTestId('question-input').fill('现在讲讲这段代码')
+  await page.keyboard.press('Enter')
+  await waitForAnswer(page)
+
+  expect(mockLlm.requests).toHaveLength(2)
+  const followUp = mockLlm.requests[1] as UpstreamRequest
+  expect(followUp.messages[2].content).toContain('这次修改没有被应用')
+  expect(followUp.messages[3].content).toBe('【焦点】光标停在第 1 行。\n【问题】现在讲讲这段代码')
+})
+
+test('改代码：在编辑器里按 Ctrl+Z 撤销修改后继续提问，重新发送代码', async ({
+  page,
+  peruse,
+  mockLlm,
+}) => {
+  mockLlm.respond = () => codeAnswer('fn main() {}\n')
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+  await expect.poll(() => editorText(page)).toBe('fn main() {}')
+
+  // 回编辑器按 Ctrl+Z，一步回到修改前。面板不知道这次撤销，只看得出代码变了。
+  await page.locator('.view-lines').click({ position: { x: 20, y: 10 } })
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => editorText(page)).toBe(CODE_VISIBLE)
+
+  await expect(page.getByTestId('context-card')).toContainText('附带完整代码')
+  await page.getByRole('radio', { name: '提问' }).click()
+  await page.getByTestId('question-input').fill('现在讲讲这段代码')
+  await page.keyboard.press('Enter')
+  await waitForAnswer(page)
+
+  expect(mockLlm.requests).toHaveLength(2)
+  const followUp = mockLlm.requests[1] as UpstreamRequest
+  expect(followUp.messages[3].content).toContain('代码有了改动，下面是最新的完整代码，以此为准。')
+  expect(followUp.messages[3].content).toContain('   1| fn main() {')
+  expect(followUp.messages[3].content?.endsWith('【问题】现在讲讲这段代码')).toBe(true)
 })
