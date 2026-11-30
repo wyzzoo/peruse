@@ -114,9 +114,10 @@ export function selectionLines(focus: Focus | null): { startLine: number; endLin
 }
 
 /**
- * 整份代码在这两种情况下随请求带上：编辑器和最近一次发送的代码不一致（读者改过，或者在编辑器里撤销了一次修改）；
- * 或者最近一次发送代码的那一轮或之后应用了一次修改——修改后的代码模型只见过代码块，
- * 追问“第 N 行”需要带行号的完整版本。
+ * 整份代码在这两种情况下随请求带上：编辑器和最近一次发送的代码不一致（读者改过代码，
+ * 或者撤销修改后代码变了）；或者最近一次发送代码的那一轮或之后有一次修改仍记为已应用——
+ * 修改后的代码模型只见过代码块，追问“第 N 行”需要带行号的完整版本。
+ * 编辑器里的 Ctrl+Z 不改应用状态，所以撤销之后仍会带上；面板里的“撤销这次修改”把修改记为已撤销。
  */
 export function needsSnapshot(history: Turn[], codeText: string): boolean {
   const lastSent = history.findLastIndex((turn) => turn.code !== null)

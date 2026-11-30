@@ -265,6 +265,16 @@ describe('needsSnapshot', () => {
     }
   })
 
+  it('修改后提问过、再用面板撤销时会带上：模型最近收到的是改后的代码', () => {
+    const history = [
+      ask('第一问', BASE),
+      edit('重写', '```rust\nfn main() {}\n```', 'undone'),
+      ask('追问', 'fn main() {}\n'),
+    ]
+
+    expect(needsSnapshot(history, BASE)).toBe(true)
+  })
+
   it('在编辑器里按 Ctrl+Z 撤销时带上：代码回到了上次发送的样子，但那次修改仍记为已应用', () => {
     const snapshot = { language: 'rust', text: BASE }
     const history = [ask('第一问', BASE), edit('重写', '```rust\nfn main() {}\n```', 'applied')]

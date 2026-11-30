@@ -338,7 +338,7 @@ test('改代码：在编辑器里按 Ctrl+Z 撤销修改后继续提问，重新
   await waitForAnswer(page)
   await expect.poll(() => editorText(page)).toBe('fn main() {}')
 
-  // 回编辑器按 Ctrl+Z，一步回到修改前。面板不知道这次撤销，只看得出代码变了。
+  // 回编辑器按 Ctrl+Z，一步回到修改前。面板不知道这次撤销，那一轮仍记为已应用，所以下一问会重发。
   await page.locator('.view-lines').click({ position: { x: 20, y: 10 } })
   await page.keyboard.press('Control+z')
   await expect.poll(() => editorText(page)).toBe(CODE_VISIBLE)
