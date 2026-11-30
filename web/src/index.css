@@ -80,7 +80,7 @@ button {
   border-color: var(--muted);
 }
 
-/* 浮窗：盖在编辑器右侧，不挤占编辑器布局 */
+/* 浮窗：盖在编辑器右侧，不挤占编辑器布局。左边是会话列表，右边是当前会话。 */
 .ask-panel {
   position: absolute;
   top: 41px;
@@ -88,11 +88,95 @@ button {
   bottom: 25px;
   z-index: 10;
   display: flex;
-  flex-direction: column;
-  width: min(560px, 70vw);
+  width: min(720px, 80vw);
   background: #1b1b1f;
   border-left: 1px solid var(--border);
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.ask-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ask-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 168px;
+  padding: 8px;
+  border-right: 1px solid var(--border);
+}
+
+.ask-new {
+  padding: 6px 8px;
+  background: #2a2d32;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ask-new:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ask-history {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.ask-history-item {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.ask-history-item:hover,
+.ask-history-item.is-active {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ask-history-open {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 2px 6px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  background: none;
+  border: none;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ask-history-open:disabled {
+  cursor: default;
+}
+
+/* 删除按钮平时藏着，鼠标移到这一项上或键盘聚焦时才出现。 */
+.ask-history-delete {
+  visibility: hidden;
+  padding: 2px 8px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ask-history-item:hover .ask-history-delete,
+.ask-history-delete:focus-visible {
+  visibility: visible;
 }
 
 .ask-panel-header {

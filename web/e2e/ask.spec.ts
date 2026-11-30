@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import {
   CHUNK_GAP_MS,
   expect,
@@ -46,7 +47,8 @@ test('选中代码按 Ctrl+I 提问，回答逐段出现，上游收到行号和
   expect(request.model).toBe('test-model')
   expect(request.stream).toBe(true)
   const asked = request.messages.at(-1)?.content ?? ''
-  expect(asked).toContain('   1| fn main() {')
+  // 工具只支持 Rust：整份代码用 rust 代码块标给模型。
+  expect(asked).toContain('```rust\n   1| fn main() {')
   expect(asked).toContain('   2|     println!("hi");')
   expect(asked).toContain('【焦点】选中的是第 2 行。')
   expect(asked.endsWith('【问题】这行在做什么？')).toBe(true)
@@ -208,7 +210,8 @@ test('面板开着时再选别处按 Ctrl+I，焦点换成新位置，面板不�
   await expect(panel).toContainText('光标 第 1 行')
   const codeBefore = await page.getByTestId('status').textContent()
 
-  await page.locator('.view-line').nth(2).click()
+  // 面板盖在编辑器右侧，点在行首附近才不会被面板挡住。
+  await page.locator('.view-line').nth(2).click({ position: { x: 12, y: 10 } })
   await page.keyboard.press('Control+i')
 
   await expect(panel).toBeVisible()
@@ -247,4 +250,70 @@ test('输入法组字时按回车是确认候选词，不会把问题发出去',
     element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   })
   await expect(page.getByTestId('answer')).toContainText('这是回答的第一段。')
+})
+
+/** 提一个问题并等回答结束：“停止”按钮收起，说明这一轮已经归档进会话。 */
+async function askAndWait(page: Page, question: string) {
+  await page.getByTestId('question-input').fill(question)
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('answer').last()).toContainText('第二段。')
+  await expect(page.getByTestId('stop-asking')).toHaveCount(0)
+}
+
+test('新会话保留旧会话，可以随时切回去', async ({ page, peruse, mockLlm }) => {
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await askAndWait(page, '第一个问题')
+
+  await page.getByRole('button', { name: '新会话' }).click()
+
+  // 旧的问答留在列表里，当前是一段干净的新会话。
+  const list = page.getByTestId('conversation-list')
+  await expect(list).toContainText('第一个问题')
+  await expect(page.locator('.ask-question')).toHaveCount(0)
+
+  await askAndWait(page, '第二个问题')
+
+  // 新问题是独立的一段会话，不带上一段的问答。
+  expect(mockLlm.requests).toHaveLength(2)
+  const second = mockLlm.requests[1] as UpstreamRequest
+  expect(second.messages.map((message) => message.role)).toEqual(['system', 'user'])
+  await expect(list).toContainText('第二个问题')
+
+  await list.getByText('第一个问题').click()
+  await expect(page.locator('.ask-question')).toContainText('第一个问题')
+  await expect(page.getByTestId('answer')).toHaveCount(1)
+
+  await list.getByText('第二个问题').click()
+  await expect(page.locator('.ask-question')).toContainText('第二个问题')
+  await expect(page.getByTestId('answer')).toHaveCount(1)
+})
+
+test('刷新之后会话和问答都还在', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await askAndWait(page, '记住这一问')
+
+  await page.reload()
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+
+  await expect(page.getByTestId('conversation-list')).toContainText('记住这一问')
+  await expect(page.locator('.ask-question')).toContainText('记住这一问')
+  await expect(page.getByTestId('answer')).toContainText('第二段。')
+})
+
+test('可以删除不想要的会话', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await askAndWait(page, '删掉这一问')
+
+  await page.getByTestId('conversation-item').hover()
+  await page.getByRole('button', { name: '删除会话' }).click()
+
+  await expect(page.getByTestId('conversation-list')).not.toContainText('删掉这一问')
+  await expect(page.locator('.ask-question')).toHaveCount(0)
 })

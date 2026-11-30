@@ -17,9 +17,13 @@ test('粘贴的代码按 Rust 处理，并在刷新后保留', async ({ page, pe
   await expect(page.locator('.view-line', { hasText: 'fn main()' })).toBeVisible()
 })
 
-test('升级前存的草稿（带语言字段）照常读出', async ({ page, peruse }) => {
+test('升级前存的草稿（带别的语言）照常读出，并一律按 Rust 处理', async ({ page, peruse }) => {
+  // 旧版本支持多种语言，草稿里存着当时的语言；现在只支持 Rust。
   await page.addInitScript((code) => {
-    localStorage.setItem('peruse.draft', JSON.stringify({ code, language: 'rust' }))
+    localStorage.setItem(
+      'peruse.draft',
+      JSON.stringify({ code, language: 'typescript' }),
+    )
   }, 'fn main() {\n    println!("hi");\n}')
   await page.goto(peruse.url)
 
