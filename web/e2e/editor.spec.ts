@@ -1,21 +1,30 @@
 import { expect, test } from './peruse'
 
-test('粘贴的代码和所选语言在刷新后保留', async ({ page, peruse }) => {
+test('粘贴的代码按 Rust 处理，并在刷新后保留', async ({ page, peruse }) => {
   await page.goto(peruse.url)
 
   await page.locator('.view-lines').click()
   await page.keyboard.insertText('fn main() {\n    println!("hi");\n}')
-  await page.getByRole('combobox', { name: '语言' }).selectOption('rust')
 
+  // 没有语言选择：贴进来的代码一律按 Rust 处理。
   const status = page.getByTestId('status')
   const beforeReload = await status.textContent()
-  expect(beforeReload).toMatch(/rust · \d+ 行 · \d+ 字符/)
+  expect(beforeReload).toMatch(/^rust · \d+ 行 · \d+ 字符/)
 
   await page.reload()
 
-  await expect(page.getByRole('combobox', { name: '语言' })).toHaveValue('rust')
   await expect(status).toHaveText(beforeReload ?? '')
   await expect(page.locator('.view-line', { hasText: 'fn main()' })).toBeVisible()
+})
+
+test('升级前存的草稿（带语言字段）照常读出', async ({ page, peruse }) => {
+  await page.addInitScript((code) => {
+    localStorage.setItem('peruse.draft', JSON.stringify({ code, language: 'rust' }))
+  }, 'fn main() {\n    println!("hi");\n}')
+  await page.goto(peruse.url)
+
+  await expect(page.locator('.view-line', { hasText: 'fn main()' })).toBeVisible()
+  await expect(page.getByTestId('status')).toContainText('rust · 3 行')
 })
 
 test('浏览器禁用站点存储时页面照常可用，并提示草稿未保存', async ({ page, peruse }) => {

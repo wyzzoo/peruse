@@ -9,10 +9,18 @@ describe('loadDraft', () => {
   })
 
   it('返回存过的草稿', () => {
-    const stored: Draft = { code: 'let a = 1', language: 'typescript' }
+    const stored: Draft = { code: 'let a = 1' }
     const storage = { getItem: () => JSON.stringify(stored) }
 
     expect(loadDraft(storage)).toEqual(stored)
+  })
+
+  it('旧版本存过的语言字段被忽略，代码照常读出', () => {
+    // 工具以前支持多种语言，草稿里带有 language；现在只支持 Rust。
+    const stored = { code: 'let a = 1', language: 'typescript' }
+    const storage = { getItem: () => JSON.stringify(stored) }
+
+    expect(loadDraft(storage)).toEqual({ code: 'let a = 1' })
   })
 
   it('存的内容不是合法 JSON 时返回 null', () => {
@@ -22,7 +30,7 @@ describe('loadDraft', () => {
   })
 
   it('存的内容结构不对时返回 null', () => {
-    const storage = { getItem: () => JSON.stringify({ code: 'let a = 1' }) }
+    const storage = { getItem: () => JSON.stringify({ code: 42 }) }
 
     expect(loadDraft(storage)).toBeNull()
   })
@@ -43,7 +51,7 @@ describe('loadDraft', () => {
 })
 
 describe('saveDraft', () => {
-  const draft: Draft = { code: 'fn main() {}', language: 'rust' }
+  const draft: Draft = { code: 'fn main() {}' }
 
   function memoryStorage() {
     const entries = new Map<string, string>()

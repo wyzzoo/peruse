@@ -1,23 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import monaco from './editor/monaco'
 import { CodeEditor, type CodeEditorHandle } from './editor/CodeEditor'
 import { AskPanel } from './chat/AskPanel'
 import { ChatError, streamChat } from './chat/chat'
-import { needsSnapshot, type Focus, type Turn } from './chat/request'
+import { LANGUAGE, needsSnapshot, type Focus, type Turn } from './chat/request'
 import { currentToken } from './chat/token'
-import {
-  DEFAULT_LANGUAGE,
-  loadDraft,
-  openStorage,
-  saveDraft,
-  type Draft,
-} from './draft'
+import { loadDraft, openStorage, saveDraft, type Draft } from './draft'
 
-const EMPTY_DRAFT: Draft = { code: '', language: DEFAULT_LANGUAGE }
-const LANGUAGE_IDS = monaco.languages
-  .getLanguages()
-  .map(({ id }) => id)
-  .sort()
+const EMPTY_DRAFT: Draft = { code: '' }
 
 /** Ctrl+I（不带 Shift/Alt）：呼出 AI 面板；面板已经开着时把焦点换成当前位置。 */
 function isAskShortcut(event: KeyboardEvent): boolean {
@@ -72,11 +61,10 @@ export default function App() {
   const ask = useCallback(
     async (question: string) => {
       const code = editorRef.current?.getCode() ?? ''
-      const language = editorRef.current?.getLanguage() ?? DEFAULT_LANGUAGE
       const turn: Turn = {
         question,
         focus,
-        code: needsSnapshot(turns, code) ? { language, text: code } : null,
+        code: needsSnapshot(turns, code) ? { language: LANGUAGE, text: code } : null,
       }
       const controller = new AbortController()
       abortRef.current = controller
@@ -141,19 +129,6 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <span className="brand">peruse</span>
-        <label className="language">
-          语言
-          <select
-            value={draft.language}
-            onChange={(event) => setDraft({ ...draft, language: event.target.value })}
-          >
-            {LANGUAGE_IDS.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-        </label>
         <button
           type="button"
           className="ask-toggle"
@@ -165,11 +140,10 @@ export default function App() {
       <CodeEditor
         ref={editorRef}
         initialCode={draft.code}
-        language={draft.language}
-        onCodeChange={(code) => setDraft((prev) => ({ ...prev, code }))}
+        onCodeChange={(code) => setDraft({ code })}
       />
       <footer className="status" data-testid="status">
-        {draft.language} · {lines} 行 · {draft.code.length} 字符
+        {LANGUAGE} · {lines} 行 · {draft.code.length} 字符
         {saveFailed && <span className="status-warning">草稿未保存</span>}
       </footer>
       {panelOpen && (

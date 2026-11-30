@@ -13,7 +13,7 @@ const CODE = 'fn main() {\n    println!("hi");\n}\n'
 test.beforeEach(async ({ page }) => {
   // 先种入草稿再加载，保证每个用例的代码完全一致。
   await page.addInitScript((code) => {
-    localStorage.setItem('peruse.draft', JSON.stringify({ code, language: 'rust' }))
+    localStorage.setItem('peruse.draft', JSON.stringify({ code }))
   }, CODE)
 })
 

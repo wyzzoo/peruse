@@ -1,9 +1,6 @@
 export interface Draft {
   code: string
-  language: string
 }
-
-export const DEFAULT_LANGUAGE = 'plaintext'
 
 const STORAGE_KEY = 'peruse.draft'
 
@@ -23,7 +20,8 @@ export function loadDraft(storage: Pick<Storage, 'getItem'> | null): Draft | nul
     const raw = storage.getItem(STORAGE_KEY)
     if (raw === null) return null
     const value: unknown = JSON.parse(raw)
-    return isDraft(value) ? value : null
+    // 旧版本的草稿还带有 language 字段；工具现在只支持 Rust，读的时候只取代码。
+    return isDraft(value) ? { code: value.code } : null
   } catch {
     return null
   }
@@ -42,6 +40,5 @@ export function saveDraft(storage: Pick<Storage, 'setItem'> | null, draft: Draft
 
 function isDraft(value: unknown): value is Draft {
   if (typeof value !== 'object' || value === null) return false
-  const { code, language } = value as Partial<Draft>
-  return typeof code === 'string' && typeof language === 'string'
+  return typeof (value as Partial<Draft>).code === 'string'
 }

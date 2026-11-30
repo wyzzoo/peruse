@@ -3,6 +3,9 @@ export type Focus =
   | { kind: 'selection'; startLine: number; endLine: number }
   | { kind: 'line'; line: number }
 
+/** 工具只支持 Rust：编辑器的高亮和发给服务端的代码块标注都用它。 */
+export const LANGUAGE = 'rust'
+
 /** 一轮提问时编辑器里的完整代码。 */
 export interface CodeSnapshot {
   language: string
