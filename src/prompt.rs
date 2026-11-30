@@ -99,11 +99,12 @@ const EDIT_SYSTEM_PROMPT: &str =
   - 代码块里不要带行号、省略号，也不要带只用来说明上下文的无关代码。
   - 读者让你输出完整文件时，给出完整的文件。
   - 读者让你替换某几行时，代码块里只放这几行替换后的内容，行数可以和原来不同；缩进按 | 后面的内容原样保留，不要带 | 和它前面的内容。
-- 如果要求不清楚、做不到，或者必须改动这几行之外的代码才能完成，用一两句话说明原因和还要改哪里，不要输出代码块。";
+- 如果要求不清楚或者做不到，用一两句话说明原因，不要输出代码块。
+- 读者让你只替换某几行时，如果必须改动这几行之外的代码才能完成，说明原因和还要改哪里，不要输出代码块。";
 
 /// 加在历史里没有生效的改代码回答后面，告诉模型这次修改不算数。
 const NOT_APPLIED_NOTE: &str =
-    "\n\n（这次修改没有被应用，或者应用后又被撤销了。之后给出的完整代码才是当前的代码。）";
+    "\n\n（这次修改没有被应用，或者应用后又被撤销了。之后如果读者发来完整代码，以那一份为准。）";
 
 /// 把历史轮次和本轮提问拼成发给模型的消息序列。
 pub fn build_messages(history: &[Turn], turn: &Turn, mode: Mode) -> Vec<Message> {
@@ -442,8 +443,12 @@ mod tests {
         // 前端会把代码块原样写进编辑器：替换几行时，里面只能放这几行替换后的内容。
         assert!(system.contains("只放这几行替换后的内容"), "{system}");
         assert!(system.contains("不要带行号"), "{system}");
-        // 选区不够用时不能自己改成输出整份文件，因为前端会把它拼进选区。
-        assert!(system.contains("这几行之外的代码"), "{system}");
+        // 选区不够用时不能自己改成输出整份文件，因为前端会把它拼进选区。这条只针对
+        // 替换几行的情况：输出完整文件时没有“这几行”，不能让模型因此不给代码。
+        assert!(
+            system.contains("读者让你只替换某几行时，如果必须改动这几行之外的代码才能完成"),
+            "{system}"
+        );
         // 做不到时说明原因，不要硬给一份代码。
         assert!(system.contains("不要输出代码块"), "{system}");
         // 输入的每行前面有“   N| ”，缩进不能把它也算进去。
@@ -503,20 +508,26 @@ mod tests {
         let request: ChatRequest = serde_json::from_str(
             r#"{"history":[
                 {"question":"改成用迭代器","focus":null,"code":null,"answer":"```rust\nvalues.iter().sum()\n```","mode":"edit","edit":"undone"},
-                {"question":"再来一次","focus":null,"code":null,"answer":"```rust\nvalues.iter().sum()\n```","mode":"edit","edit":"applied"}
+                {"question":"再来一次","focus":null,"code":null,"answer":"```rust\nvalues.iter().sum()\n```","mode":"edit","edit":"unapplied"},
+                {"question":"又来一次","focus":null,"code":null,"answer":"```rust\nvalues.iter().sum()\n```","mode":"edit","edit":"applied"},
+                {"question":"随便改改","focus":null,"code":null,"answer":"我需要更多信息。","mode":"edit","edit":"no-code"}
             ],"turn":{"question":"现在呢？"}}"#,
         )
         .unwrap();
 
         let messages = build_messages(&request.history, &request.turn, request.mode);
 
-        // 撤销过的修改：模型要知道它没有生效，不然会以为代码已经是改过的样子。
+        // 撤销过和没有应用的修改：模型要知道它没有生效，不然会以为代码已经是改过的样子。
+        for answer in [&messages[2].content, &messages[4].content] {
+            assert!(answer.ends_with(NOT_APPLIED_NOTE), "{answer}");
+        }
+        // 说明接在模型自己的回答后面，要写明之后的完整代码是读者发来的。
         assert!(
-            messages[2].content.ends_with(NOT_APPLIED_NOTE),
-            "{}",
-            messages[2].content
+            NOT_APPLIED_NOTE.contains("读者发来完整代码"),
+            "{NOT_APPLIED_NOTE}"
         );
-        // 生效的修改不加说明。
-        assert_eq!(messages[4].content, "```rust\nvalues.iter().sum()\n```");
+        // 生效的修改和没有代码的回答都不加说明。
+        assert_eq!(messages[6].content, "```rust\nvalues.iter().sum()\n```");
+        assert_eq!(messages[8].content, "我需要更多信息。");
     }
 }
