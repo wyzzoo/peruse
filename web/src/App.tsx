@@ -10,7 +10,12 @@ import {
   type Conversation,
   type StoredConversations,
 } from './chat/conversations'
-import { extractCode, selectionLines } from './chat/edit'
+import {
+  needsResendAfterEdit,
+  replacementFor,
+  resolveEdit,
+  selectionLines,
+} from './chat/edit'
 import { LANGUAGE, needsSnapshot, type Focus, type Mode, type Turn } from './chat/request'
 import { currentToken } from './chat/token'
 import { loadDraft, openStorage, saveDraft, type Draft } from './draft'
@@ -105,10 +110,15 @@ export default function App() {
   const ask = useCallback(
     async (question: string) => {
       const code = editorRef.current?.getCode() ?? ''
+      const lines = selectionLines(focus)
       const turn: Turn = {
         question,
         focus,
-        code: needsSnapshot(turns, code) ? { language: LANGUAGE, text: code } : null,
+        // 上一次改代码没有被应用时，模型记忆里的代码已经不对了：即使代码和上次发送时相同，也要重发。
+        code:
+          needsSnapshot(turns, code) || needsResendAfterEdit(turns)
+            ? { language: LANGUAGE, text: code }
+            : null,
         mode,
       }
       // 如果这是一段新会话的第一轮，回答完成后用它来建会话。id 在发请求前就生成好，
@@ -149,59 +159,59 @@ export default function App() {
         }
       } finally {
         abortRef.current = null
-        if (answer !== '') {
-          let archived: Turn = { ...turn, answer }
-          if (mode === 'edit') {
-            const replacement = extractCode(answer)
-            if (replacement === null) {
-              setError('模型没有返回代码块，代码没有改动。')
-              archived = { ...archived, edit: 'no-code' }
-            } else if (controller.signal.aborted || editorRef.current?.getCode() !== code) {
-              // 中途停止时代码可能不完整；回答期间读者改过代码时，不能盖掉刚输入的内容。
-              // 这两种情况都不自动应用，留给读者决定。
-              setError(
-                controller.signal.aborted
-                  ? '回答中途停止，没有自动应用。'
-                  : '回答期间代码被改动，没有自动应用。',
-              )
-              archived = { ...archived, edit: 'unapplied' }
+        // 无论归档时发生什么，都要走完清理，不能让面板停在“回答中”。
+        try {
+          if (answer !== '') {
+            let archived: Turn = { ...turn, answer }
+            if (mode === 'edit') {
+              const outcome = resolveEdit(answer, {
+                failed,
+                // 出错时上面已经主动断开连接，所以 signal.aborted 也是 true；resolveEdit 先看 failed。
+                stopped: controller.signal.aborted,
+                codeChanged: editorRef.current?.getCode() !== code,
+                lineCount: editorRef.current?.getLineCount() ?? 0,
+                lines,
+              })
+              if (outcome.message) setError(outcome.message)
+              if (outcome.state === 'applied' && outcome.code !== undefined) {
+                editorRef.current?.applyEdit(outcome.code, lines)
+              }
+              archived = { ...archived, edit: outcome.state }
+            }
+            // conversations 和 currentId 是发请求那一刻的值。它们只在 commit 里改变，
+            // 而回答进行中面板禁用了切换、新建、删除、应用和撤销，所以归档时它们没有变过。
+            if (currentId === null) {
+              // 这是一段新会话的第一轮：回答完成，它才进入列表。
+              const conversation: Conversation = { ...fresh, turns: [archived] }
+              commit(appendConversation(conversations, conversation), conversation.id)
+              if (archived.edit === 'applied') {
+                setUndoable({ conversationId: conversation.id, index: 0 })
+              }
             } else {
-              editorRef.current?.applyEdit(replacement, selectionLines(turn.focus))
-              archived = { ...archived, edit: 'applied' }
+              commit(
+                conversations.map((conversation) =>
+                  conversation.id === currentId
+                    ? { ...conversation, turns: [...conversation.turns, archived] }
+                    : conversation,
+                ),
+                currentId,
+              )
+              if (archived.edit === 'applied') {
+                setUndoable({ conversationId: currentId, index: turns.length })
+              }
             }
-          }
-          // conversations 和 currentId 是发请求那一刻的值。它们只在 commit 里改变，
-          // 而回答进行中面板禁用了切换、新建和删除，所以归档时它们没有变过。
-          if (currentId === null) {
-            // 这是一段新会话的第一轮：回答完成，它才进入列表。
-            const conversation: Conversation = { ...fresh, turns: [archived] }
-            commit(appendConversation(conversations, conversation), conversation.id)
-            if (archived.edit === 'applied') {
-              setUndoable({ conversationId: conversation.id, index: 0 })
-            }
-          } else {
-            commit(
-              conversations.map((conversation) =>
-                conversation.id === currentId
-                  ? { ...conversation, turns: [...conversation.turns, archived] }
-                  : conversation,
-              ),
-              currentId,
+          } else if (!failed) {
+            // 一个字都没到就结束：要么是读者主动停止，要么是模型没给出内容。
+            // 两种都明说，不让提问无声消失；这样的轮次也不进会话。
+            setError(
+              controller.signal.aborted
+                ? '已停止，这次还没有收到回答。'
+                : '模型没有返回内容，请换个问法再试。',
             )
-            if (archived.edit === 'applied') {
-              setUndoable({ conversationId: currentId, index: turns.length })
-            }
           }
-        } else if (!failed) {
-          // 一个字都没到就结束：要么是读者主动停止，要么是模型没给出内容。
-          // 两种都明说，不让提问无声消失；这样的轮次也不进会话。
-          setError(
-            controller.signal.aborted
-              ? '已停止，这次还没有收到回答。'
-              : '模型没有返回内容，请换个问法再试。',
-          )
+        } finally {
+          setPending(null)
         }
-        setPending(null)
       }
     },
     [commit, conversations, currentId, focus, mode, turns],
@@ -250,9 +260,15 @@ export default function App() {
   /** 把一轮没有自动应用的修改应用到编辑器。 */
   const applyEditNow = (index: number) => {
     const turnToApply = turns[index]
-    const replacement = turnToApply ? extractCode(turnToApply.answer ?? '') : null
+    const linesToReplace = selectionLines(turnToApply?.focus ?? null)
+    const replacement = turnToApply
+      ? replacementFor(turnToApply.answer ?? '', linesToReplace === null)
+      : null
     if (!turnToApply || replacement === null || currentId === null) return
-    editorRef.current?.applyEdit(replacement, selectionLines(turnToApply.focus))
+    if (!editorRef.current?.applyEdit(replacement, linesToReplace)) {
+      setError('选中的行已经不存在，没有应用。')
+      return
+    }
     updateTurn(index, { edit: 'applied' })
     setUndoable({ conversationId: currentId, index })
     setError(null)
@@ -298,7 +314,7 @@ export default function App() {
           mode={mode}
           onModeChange={setMode}
           canUndoIndex={undoable?.conversationId === currentId ? undoable.index : null}
-          willAttachCode={needsSnapshot(turns, draft.code)}
+          willAttachCode={needsSnapshot(turns, draft.code) || needsResendAfterEdit(turns)}
           codeLines={lines}
           error={error}
           onClose={closePanel}

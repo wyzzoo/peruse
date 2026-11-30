@@ -7,11 +7,13 @@ export interface CodeEditorHandle {
   /** 有选区是选中的整行，否则是光标所在行。 */
   getFocus(): Focus | null
   getCode(): string
+  getLineCount(): number
   /**
    * 用 AI 给出的代码替换编辑器里的一部分：lines 是要替换的整行，null 表示整份代码。
    * 这是一次独立的编辑，和读者之前的输入分开，所以撤销时一步就能撤掉。
+   * lines 超出当前代码的范围时什么都不改，返回 false。
    */
-  applyEdit(text: string, lines: { startLine: number; endLine: number } | null): void
+  applyEdit(text: string, lines: { startLine: number; endLine: number } | null): boolean
   /** 撤销编辑器里最近的一次编辑。 */
   undo(): void
   focus(): void
@@ -66,10 +68,13 @@ export function CodeEditor({ ref, initialCode, onCodeChange }: CodeEditorProps) 
   useImperativeHandle(ref, () => ({
     getFocus: () => focusFromSelection(editorRef.current?.getSelection() ?? null),
     getCode: () => editorRef.current?.getValue() ?? '',
+    getLineCount: () => editorRef.current?.getModel()?.getLineCount() ?? 0,
     applyEdit: (text, lines) => {
       const instance = editorRef.current
       const model = instance?.getModel()
-      if (!instance || !model) return
+      if (!instance || !model) return false
+      // 选区是打开面板时记下的，之后代码可能变短，那几行可能已经不存在了。
+      if (lines && (lines.startLine < 1 || lines.endLine > model.getLineCount())) return false
       const range = lines
         ? new monaco.Range(lines.startLine, 1, lines.endLine, model.getLineMaxColumn(lines.endLine))
         : model.getFullModelRange()
@@ -79,8 +84,11 @@ export function CodeEditor({ ref, initialCode, onCodeChange }: CodeEditorProps) 
       instance.executeEdits('peruse-ai', [{ range, text, forceMoveMarkers: true }])
       applyingRef.current = false
       instance.pushUndoStop()
+      return true
     },
-    undo: () => editorRef.current?.trigger('peruse-ai', 'undo', null),
+    // 直接撤销模型，而不是走全局的 undo 命令：全局命令会把键盘焦点拉回编辑器，
+    // 还可能作用在提问框上。
+    undo: () => editorRef.current?.getModel()?.undo(),
     focus: () => editorRef.current?.focus(),
   }))
 

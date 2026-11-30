@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { conversationTitle, type Conversation } from './conversations'
+import { extractCode } from './edit'
 import type { Focus, Mode, Turn } from './request'
 
 interface AskPanelProps {
@@ -79,26 +80,31 @@ const EDIT_STATE_TEXT: Record<string, string> = {
 function EditStatus({
   turn,
   canUndo,
+  disabled,
   onApply,
   onUndo,
 }: {
   turn: Turn
   canUndo: boolean
+  /** 回答进行中不能用这两个按钮：会改动正在归档的会话。 */
+  disabled: boolean
   onApply: () => void
   onUndo: () => void
 }) {
   const state = turn.edit
   if (state === undefined) return null
+  // 回答里一个代码块都没有时（比如请求一出错就结束了），“应用”无从谈起。
+  const applicable = state === 'unapplied' && extractCode(turn.answer ?? '') !== null
   return (
     <div className="ask-edit-state">
       <span data-testid="edit-state">{EDIT_STATE_TEXT[state]}</span>
       {state === 'applied' && canUndo && (
-        <button type="button" onClick={onUndo}>
+        <button type="button" onClick={onUndo} disabled={disabled}>
           撤销这次修改
         </button>
       )}
-      {state === 'unapplied' && (
-        <button type="button" onClick={onApply}>
+      {applicable && (
+        <button type="button" onClick={onApply} disabled={disabled}>
           应用
         </button>
       )}
@@ -259,6 +265,7 @@ export function AskPanel({
                 <EditStatus
                   turn={turn}
                   canUndo={index === canUndoIndex}
+                  disabled={busy}
                   onApply={() => onApplyEdit(index)}
                   onUndo={() => onUndoEdit(index)}
                 />

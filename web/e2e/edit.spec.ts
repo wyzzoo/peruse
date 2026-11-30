@@ -98,6 +98,8 @@ test('改代码：面板里可以撤销最近一次修改', async ({ page, perus
   await requestEdit(page, '精简一下')
   await waitForAnswer(page)
   await expect.poll(() => editorText(page)).toBe('fn main() {}')
+  // 文件以换行结尾，Monaco 把它算作末尾的一个空行。
+  await expect(page.getByTestId('status')).toContainText('2 行')
 
   await page.getByRole('button', { name: '撤销这次修改' }).click()
 
@@ -145,4 +147,48 @@ test('改代码：模型没有返回代码块时明确说没有改动', async ({
 
   await expect(page.getByTestId('edit-state')).toHaveText('没有改动代码')
   expect(await editorText(page)).toBe(CODE_VISIBLE)
+})
+
+test('改代码：回答中途停止时不自动应用，可以手动应用', async ({ page, peruse, mockLlm }) => {
+  // 只发出代码块的开头，然后一直不出字，等读者点停止。
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta('```rust\nfn main() {\n')],
+    holdOpen: true,
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+  await page.keyboard.press('Control+i')
+  await page.getByRole('radio', { name: '改代码' }).click()
+  await page.getByTestId('question-input').fill('精简一下')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('answer')).toContainText('fn main()')
+  await page.getByTestId('stop-asking').click()
+
+  // 收到的代码可能不完整，不能自动写进编辑器。
+  await expect(page.getByTestId('edit-state')).toHaveText('没有自动应用')
+  await expect(page.getByTestId('chat-error')).toHaveText('回答中途停止，没有自动应用。')
+  expect(await editorText(page)).toBe(CODE_VISIBLE)
+
+  await page.getByRole('button', { name: '应用' }).click()
+  await expect.poll(() => editorText(page)).toBe('fn main() {')
+  await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
+})
+
+test('改代码：读者自己改过代码后，撤销按钮不再出现', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => codeAnswer('fn main() {}\n')
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+  await expect(page.getByRole('button', { name: '撤销这次修改' })).toBeVisible()
+
+  // 回编辑器敲一个空格。
+  await page.locator('.view-lines').click({ position: { x: 60, y: 10 } })
+  await page.keyboard.type(' ')
+
+  // 撤销栈的顶端现在是读者自己的输入，不能再一键撤销那次修改。
+  await expect(page.getByRole('button', { name: '撤销这次修改' })).toHaveCount(0)
+  await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
 })
