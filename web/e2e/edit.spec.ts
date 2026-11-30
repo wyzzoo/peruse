@@ -1,0 +1,148 @@
+import type { Page } from '@playwright/test'
+import { expect, STREAM_END, test, textDelta, type UpstreamRequest } from './peruse'
+
+const CODE = 'fn main() {\n    println!("hi");\n}\n'
+const CODE_VISIBLE = CODE.trimEnd()
+
+/** 模型在改代码模式下的回答：只有一个 rust 代码块。 */
+function codeAnswer(code: string) {
+  return {
+    status: 200,
+    chunks: [textDelta('```rust\n'), textDelta(code), textDelta('\n```'), STREAM_END],
+  }
+}
+
+/** 编辑器里显示的代码。Monaco 用不换行空格表示缩进，这里换回普通空格。 */
+async function editorText(page: Page): Promise<string> {
+  const text = await page.locator('.view-lines').innerText()
+  return text.replaceAll('\u00a0', ' ').trimEnd()
+}
+
+/** 上游最后一次收到的用户消息。 */
+function lastUserMessage(mockLlm: { requests: unknown[] }): string | undefined {
+  const request = mockLlm.requests.at(-1) as UpstreamRequest | undefined
+  return request?.messages.findLast((message) => message.role === 'user')?.content
+}
+
+/** 打开面板、切到“改代码”、发出要求。调用前先把光标或选区放在编辑器里。 */
+async function requestEdit(page: Page, instruction: string) {
+  await page.keyboard.press('Control+i')
+  await page.getByRole('radio', { name: '改代码' }).click()
+  await page.getByTestId('question-input').fill(instruction)
+  await page.keyboard.press('Enter')
+}
+
+/** 等回答结束：“停止”按钮收起，说明这一轮已经归档。 */
+async function waitForAnswer(page: Page) {
+  await expect(page.getByTestId('stop-asking')).toHaveCount(0)
+}
+
+test.beforeEach(async ({ page }) => {
+  // 先种入草稿再加载，保证每个用例的起始代码完全一致。
+  await page.addInitScript((code) => {
+    localStorage.setItem('peruse.draft', JSON.stringify({ code }))
+  }, CODE)
+})
+
+test('改代码：没选中时用生成的代码替换整份代码，Ctrl+Z 一步撤销', async ({
+  page,
+  peruse,
+  mockLlm,
+}) => {
+  const generated = 'fn main() {\n    println!("hello");\n}\n'
+  mockLlm.respond = () => codeAnswer(generated)
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '生成一个最简的 hello world')
+
+  // 发给模型的是“改代码”的要求，不是提问。首轮会带上完整代码，要求在消息末尾。
+  const sent = lastUserMessage(mockLlm) ?? ''
+  expect(sent).toContain('```rust\n   1| fn main() {')
+  expect(sent.endsWith('【改代码要求】输出完整的文件：生成一个最简的 hello world')).toBe(true)
+  await expect.poll(() => editorText(page)).toBe(generated.trimEnd())
+  await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
+
+  // 读者回到编辑器按 Ctrl+Z，一步回到修改前。
+  await page.locator('.view-lines').click({ position: { x: 20, y: 10 } })
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => editorText(page)).toBe(CODE_VISIBLE)
+})
+
+test('改代码：选中一部分时只替换选中的行', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => codeAnswer('    println!("replaced");\n')
+  await page.goto(peruse.url)
+
+  // 选中第 2 行：点在行上后先回到行首，再选到行尾。
+  await page.locator('.view-line').nth(1).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Shift+End')
+
+  await requestEdit(page, '这一行改成打印 replaced')
+  await waitForAnswer(page)
+
+  // 代码在消息开头，替换要求在末尾。
+  expect((lastUserMessage(mockLlm) ?? '').endsWith(
+    '【改代码要求】只输出替换第 2 行的代码：这一行改成打印 replaced',
+  )).toBe(true)
+  await expect.poll(() => editorText(page)).toBe(
+    'fn main() {\n    println!("replaced");\n}',
+  )
+})
+
+test('改代码：面板里可以撤销最近一次修改', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => codeAnswer('fn main() {}\n')
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+  await expect.poll(() => editorText(page)).toBe('fn main() {}')
+
+  await page.getByRole('button', { name: '撤销这次修改' }).click()
+
+  await expect.poll(() => editorText(page)).toBe(CODE_VISIBLE)
+  await expect(page.getByTestId('edit-state')).toHaveText('已撤销这次修改')
+})
+
+test('改代码：回答期间改过代码时不自动应用，可以手动应用', async ({
+  page,
+  peruse,
+  mockLlm,
+}) => {
+  // 前面垫三块空内容，让真正的代码晚一点到，给“期间改代码”留出时间。
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta(''), textDelta(''), textDelta(''), ...codeAnswer('fn main() {}\n').chunks],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  // 回答还没到，先去编辑器第 1 行末尾敲一点东西。
+  await page.locator('.view-line').first().click({ position: { x: 150, y: 10 } })
+  await page.keyboard.type(' // mine')
+  await waitForAnswer(page)
+
+  // 刚敲的东西不能被盖掉。
+  expect(await editorText(page)).toBe('fn main() { // mine\n    println!("hi");\n}')
+  await expect(page.getByTestId('edit-state')).toHaveText('没有自动应用')
+
+  await page.getByRole('button', { name: '应用' }).click()
+  await expect.poll(() => editorText(page)).toBe('fn main() {}')
+})
+
+test('改代码：模型没有返回代码块时明确说没有改动', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => ({
+    status: 200,
+    chunks: [textDelta('我需要更多信息。'), STREAM_END],
+  })
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '随便改改')
+  await waitForAnswer(page)
+
+  await expect(page.getByTestId('edit-state')).toHaveText('没有改动代码')
+  expect(await editorText(page)).toBe(CODE_VISIBLE)
+})

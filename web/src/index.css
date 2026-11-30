@@ -311,9 +311,62 @@ button {
 
 .ask-input {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: 8px 12px;
   border-top: 1px solid var(--border);
+}
+
+.ask-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+/* “提问 / 改代码”切换 */
+.ask-modes {
+  display: flex;
+  gap: 4px;
+}
+
+.ask-mode {
+  padding: 2px 10px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ask-mode[aria-checked='true'] {
+  color: #4fc1ff;
+  border-color: rgba(79, 193, 255, 0.45);
+  background: rgba(79, 193, 255, 0.1);
+}
+
+/* 一轮改代码的结果，以及“撤销”“应用”按钮 */
+.ask-edit-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ask-edit-state button {
+  padding: 2px 10px;
+  background: #2a2d32;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chip-edit {
+  color: #98c379;
+  background: rgba(152, 195, 121, 0.1);
+  border-color: rgba(152, 195, 121, 0.35);
 }
 
 .ask-input textarea {

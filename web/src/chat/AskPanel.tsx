@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { conversationTitle, type Conversation } from './conversations'
-import type { Focus, Turn } from './request'
+import type { Focus, Mode, Turn } from './request'
 
 interface AskPanelProps {
   /** 提问过的会话，按时间从旧到新。 */
@@ -18,19 +18,26 @@ interface AskPanelProps {
   reasoning: string
   /** 下一问附带的位置；读者可以去掉。 */
   focus: Focus | null
+  /** “提问”让模型解释代码，“改代码”让模型只输出代码并应用到编辑器。 */
+  mode: Mode
   /** 下一问是否会把整份代码再发一次（首轮，或代码改过）。 */
   willAttachCode: boolean
   codeLines: number
   error: string | null
   /** 每次呼出面板都会变化，用来把键盘焦点放回提问框。 */
   focusInputKey: number
+  /** 当前会话里哪一轮的修改可以撤销（它之后读者没有再改过代码）；没有就是 null。 */
+  canUndoIndex: number | null
   onClose: () => void
   onClearFocus: () => void
+  onModeChange: (mode: Mode) => void
   onAsk: (question: string) => void
   onStop: () => void
   onNewConversation: () => void
   onSelectConversation: (id: string) => void
   onDeleteConversation: (id: string) => void
+  onApplyEdit: (index: number) => void
+  onUndoEdit: (index: number) => void
 }
 
 function describeFocus(focus: Focus): string {
@@ -61,6 +68,44 @@ function Question({ turn }: { turn: Turn }) {
   )
 }
 
+const EDIT_STATE_TEXT: Record<string, string> = {
+  applied: '已修改代码',
+  undone: '已撤销这次修改',
+  unapplied: '没有自动应用',
+  'no-code': '没有改动代码',
+}
+
+/** 一轮改代码的结果：代码有没有改进编辑器，以及现在能做什么。 */
+function EditStatus({
+  turn,
+  canUndo,
+  onApply,
+  onUndo,
+}: {
+  turn: Turn
+  canUndo: boolean
+  onApply: () => void
+  onUndo: () => void
+}) {
+  const state = turn.edit
+  if (state === undefined) return null
+  return (
+    <div className="ask-edit-state">
+      <span data-testid="edit-state">{EDIT_STATE_TEXT[state]}</span>
+      {state === 'applied' && canUndo && (
+        <button type="button" onClick={onUndo}>
+          撤销这次修改
+        </button>
+      )}
+      {state === 'unapplied' && (
+        <button type="button" onClick={onApply}>
+          应用
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function AskPanel({
   conversations,
   currentId,
@@ -68,17 +113,22 @@ export function AskPanel({
   pending,
   reasoning,
   focus,
+  mode,
   willAttachCode,
   codeLines,
   error,
   focusInputKey,
+  canUndoIndex,
   onClose,
   onClearFocus,
+  onModeChange,
   onAsk,
   onStop,
   onNewConversation,
   onSelectConversation,
   onDeleteConversation,
+  onApplyEdit,
+  onUndoEdit,
 }: AskPanelProps) {
   const [question, setQuestion] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
@@ -86,6 +136,7 @@ export function AskPanel({
   const pendingAnswer = pending?.answer ?? ''
   // 回答进行中不许切换、新建或删除会话：进行中的这一轮要归档到它出发的那一段。
   const busy = pending !== null
+  const editing = mode === 'edit'
 
   // 每次呼出（包括面板开着时换焦点）都把键盘焦点放回提问框：
   // 按完 Ctrl+I 可以直接打字，不会写进代码；焦点在面板里，Esc 也才关得掉。
@@ -159,7 +210,7 @@ export function AskPanel({
                 </div>
               </li>
             )
-          })})
+          })}
         </ul>
       </aside>
 
@@ -171,7 +222,7 @@ export function AskPanel({
           </button>
         </header>
 
-        {/* 上下文卡片：发问之前就让读者看见这一问会带上什么。 */}
+        {/* 上下文卡片：发问之前就让读者看见这一问会带上什么、会改动什么。 */}
         <div className="ask-context" data-testid="context-card">
           {focus && (
             <span className="chip">
@@ -189,6 +240,11 @@ export function AskPanel({
           <span className="chip">
             {willAttachCode ? `附带完整代码（${codeLines} 行）` : '沿用之前发送的代码'}
           </span>
+          {editing && (
+            <span className="chip chip-edit">
+              {focus?.kind === 'selection' ? '替换选中的行' : '替换整份代码'}
+            </span>
+          )}
         </div>
 
         <div className="ask-messages" ref={listRef}>
@@ -199,6 +255,14 @@ export function AskPanel({
               <div className="ask-answer" data-testid="answer">
                 <Markdown content={turn.answer ?? ''} />
               </div>
+              {turn.mode === 'edit' && (
+                <EditStatus
+                  turn={turn}
+                  canUndo={index === canUndoIndex}
+                  onApply={() => onApplyEdit(index)}
+                  onUndo={() => onUndoEdit(index)}
+                />
+              )}
             </div>
           ))}
           {pending && (
@@ -225,7 +289,11 @@ export function AskPanel({
             </p>
           )}
           {turns.length === 0 && !pending && (
-            <p className="ask-hint">选中代码，或者把光标停在想知道的那一行，然后直接提问。</p>
+            <p className="ask-hint">
+              {editing
+                ? '描述想生成的代码，或者想怎么改。选中了一部分就只替换选中的行，否则替换整份代码；Ctrl+Z 可以撤销。'
+                : '选中代码，或者把光标停在想知道的那一行，然后直接提问。'}
+            </p>
           )}
         </div>
 
@@ -236,24 +304,50 @@ export function AskPanel({
             submit()
           }}
         >
-          <textarea
-            ref={inputRef}
-            data-testid="question-input"
-            rows={2}
-            placeholder="问问这段代码…（Enter 发送，Shift+Enter 换行）"
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-            onKeyDown={onInputKeyDown}
-          />
-          {busy ? (
-            <button type="button" data-testid="stop-asking" onClick={onStop}>
-              停止
+          <div className="ask-modes" role="radiogroup" aria-label="回答方式">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!editing}
+              className="ask-mode"
+              onClick={() => onModeChange('ask')}
+            >
+              提问
             </button>
-          ) : (
-            <button type="submit" disabled={question.trim() === ''}>
-              发送
+            <button
+              type="button"
+              role="radio"
+              aria-checked={editing}
+              className="ask-mode"
+              onClick={() => onModeChange('edit')}
+            >
+              改代码
             </button>
-          )}
+          </div>
+          <div className="ask-input-row">
+            <textarea
+              ref={inputRef}
+              data-testid="question-input"
+              rows={2}
+              placeholder={
+                editing
+                  ? '想生成或修改成什么样的代码…（Enter 发送，Shift+Enter 换行）'
+                  : '问问这段代码…（Enter 发送，Shift+Enter 换行）'
+              }
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={onInputKeyDown}
+            />
+            {busy ? (
+              <button type="button" data-testid="stop-asking" onClick={onStop}>
+                停止
+              </button>
+            ) : (
+              <button type="submit" disabled={question.trim() === ''}>
+                发送
+              </button>
+            )}
+          </div>
         </form>
       </div>
     </section>

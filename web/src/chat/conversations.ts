@@ -47,7 +47,11 @@ export function loadConversations(storage: Pick<Storage, 'getItem'> | null): Sto
     if (raw === null) return empty
     const value: unknown = JSON.parse(raw)
     if (!isRecord(value) || !Array.isArray(value.items)) return empty
-    const items = value.items.filter(isConversation)
+    // 旧版本存的轮次没有 mode，那时只有提问，读出来时补上。
+    const items = value.items.filter(isConversation).map((conversation) => ({
+      ...conversation,
+      turns: conversation.turns.map((turn) => ({ ...turn, mode: turn.mode ?? 'ask' })),
+    }))
     // 选中的会话已经不在列表里（比如被淘汰了），就当作没有选中。
     const currentId =
       typeof value.currentId === 'string' && items.some((item) => item.id === value.currentId)
@@ -85,11 +89,18 @@ function isConversation(value: unknown): value is Conversation {
 
 function isTurn(value: unknown): value is Turn {
   if (!isRecord(value) || typeof value.question !== 'string') return false
-  const { focus, code, answer } = value
+  const { focus, code, answer, mode, edit } = value
   if (focus !== null && !isFocus(focus)) return false
   if (code !== null && !isCodeSnapshot(code)) return false
-  return answer === undefined || typeof answer === 'string'
+  if (answer !== undefined && typeof answer !== 'string') return false
+  // mode 缺省表示旧版本存的提问；写了就必须是合法取值。
+  if (mode !== undefined && mode !== 'ask' && mode !== 'edit') return false
+  // 应用状态只对改代码轮次有意义。
+  if (edit !== undefined && (mode !== 'edit' || !EDIT_STATES.includes(edit))) return false
+  return true
 }
+
+const EDIT_STATES: readonly unknown[] = ['applied', 'undone', 'unapplied', 'no-code']
 
 function isFocus(value: unknown): value is Focus {
   if (!isRecord(value)) return false

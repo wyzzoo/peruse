@@ -10,12 +10,19 @@ import {
   type Conversation,
   type StoredConversations,
 } from './chat/conversations'
-import { LANGUAGE, needsSnapshot, type Focus, type Turn } from './chat/request'
+import { extractCode, selectionLines } from './chat/edit'
+import { LANGUAGE, needsSnapshot, type Focus, type Mode, type Turn } from './chat/request'
 import { currentToken } from './chat/token'
 import { loadDraft, openStorage, saveDraft, type Draft } from './draft'
 
 const EMPTY_DRAFT: Draft = { code: '' }
 const NO_TURNS: Turn[] = []
+
+/** 最近一次 AI 修改的位置。之后读者没有再改过代码时，它才可以被撤销。 */
+interface Undoable {
+  conversationId: string
+  index: number
+}
 
 /** Ctrl+I（不带 Shift/Alt）：呼出 AI 面板；面板已经开着时把焦点换成当前位置。 */
 function isAskShortcut(event: KeyboardEvent): boolean {
@@ -41,10 +48,13 @@ export default function App() {
   // 每呼出一次加一：面板开着时再呼出不会重新挂载，靠它让提问框重新拿到键盘焦点。
   const [openCount, setOpenCount] = useState(0)
   const [focus, setFocus] = useState<Focus | null>(null)
+  // “提问”让模型解释代码，“改代码”让模型只输出代码并应用到编辑器。
+  const [mode, setMode] = useState<Mode>('ask')
   // 正在回答的一轮不进会话，回答完成后才归档。
   const [pending, setPending] = useState<Turn | null>(null)
   const [reasoning, setReasoning] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [undoable, setUndoable] = useState<Undoable | null>(null)
 
   useEffect(() => {
     // 每次都整体赋值：保存恢复后提示要能消失，所以不能只在失败时置位。
@@ -63,6 +73,12 @@ export default function App() {
   const conversations = history.items
   const currentId = history.currentId
   const turns = conversations.find((conversation) => conversation.id === currentId)?.turns ?? NO_TURNS
+
+  const handleCodeChange = (code: string, byAi: boolean) => {
+    setDraft({ code })
+    // 读者自己改过代码之后，撤销栈的顶端就不再是那次 AI 修改了。
+    if (!byAi) setUndoable(null)
+  }
 
   const openPanel = useCallback(() => {
     // 焦点在呼出的那一刻从编辑器取：读者按 Ctrl+I 时选中的就是想问的。
@@ -93,6 +109,7 @@ export default function App() {
         question,
         focus,
         code: needsSnapshot(turns, code) ? { language: LANGUAGE, text: code } : null,
+        mode,
       }
       // 如果这是一段新会话的第一轮，回答完成后用它来建会话。id 在发请求前就生成好，
       // 归档的那一步就不会有会抛异常的步骤。
@@ -110,7 +127,7 @@ export default function App() {
       try {
         await streamChat(
           { url: '/api/chat', token: currentToken() },
-          { history: turns, turn },
+          { history: turns, turn, mode },
           controller.signal,
           (event) => {
             if (event.type === 'text') {
@@ -133,22 +150,47 @@ export default function App() {
       } finally {
         abortRef.current = null
         if (answer !== '') {
-          const completed: Turn = { ...turn, answer }
+          let archived: Turn = { ...turn, answer }
+          if (mode === 'edit') {
+            const replacement = extractCode(answer)
+            if (replacement === null) {
+              setError('模型没有返回代码块，代码没有改动。')
+              archived = { ...archived, edit: 'no-code' }
+            } else if (controller.signal.aborted || editorRef.current?.getCode() !== code) {
+              // 中途停止时代码可能不完整；回答期间读者改过代码时，不能盖掉刚输入的内容。
+              // 这两种情况都不自动应用，留给读者决定。
+              setError(
+                controller.signal.aborted
+                  ? '回答中途停止，没有自动应用。'
+                  : '回答期间代码被改动，没有自动应用。',
+              )
+              archived = { ...archived, edit: 'unapplied' }
+            } else {
+              editorRef.current?.applyEdit(replacement, selectionLines(turn.focus))
+              archived = { ...archived, edit: 'applied' }
+            }
+          }
           // conversations 和 currentId 是发请求那一刻的值。它们只在 commit 里改变，
           // 而回答进行中面板禁用了切换、新建和删除，所以归档时它们没有变过。
           if (currentId === null) {
             // 这是一段新会话的第一轮：回答完成，它才进入列表。
-            const conversation: Conversation = { ...fresh, turns: [completed] }
+            const conversation: Conversation = { ...fresh, turns: [archived] }
             commit(appendConversation(conversations, conversation), conversation.id)
+            if (archived.edit === 'applied') {
+              setUndoable({ conversationId: conversation.id, index: 0 })
+            }
           } else {
             commit(
               conversations.map((conversation) =>
                 conversation.id === currentId
-                  ? { ...conversation, turns: [...conversation.turns, completed] }
+                  ? { ...conversation, turns: [...conversation.turns, archived] }
                   : conversation,
               ),
               currentId,
             )
+            if (archived.edit === 'applied') {
+              setUndoable({ conversationId: currentId, index: turns.length })
+            }
           }
         } else if (!failed) {
           // 一个字都没到就结束：要么是读者主动停止，要么是模型没给出内容。
@@ -162,7 +204,7 @@ export default function App() {
         setPending(null)
       }
     },
-    [commit, conversations, currentId, focus, turns],
+    [commit, conversations, currentId, focus, mode, turns],
   )
 
   const closePanel = () => {
@@ -187,6 +229,43 @@ export default function App() {
     setError(null)
   }
 
+  /** 改写当前会话里某一轮的应用状态。 */
+  const updateTurn = (index: number, patch: Partial<Turn>) => {
+    if (currentId === null) return
+    commit(
+      conversations.map((conversation) =>
+        conversation.id === currentId
+          ? {
+              ...conversation,
+              turns: conversation.turns.map((turn, position) =>
+                position === index ? { ...turn, ...patch } : turn,
+              ),
+            }
+          : conversation,
+      ),
+      currentId,
+    )
+  }
+
+  /** 把一轮没有自动应用的修改应用到编辑器。 */
+  const applyEditNow = (index: number) => {
+    const turnToApply = turns[index]
+    const replacement = turnToApply ? extractCode(turnToApply.answer ?? '') : null
+    if (!turnToApply || replacement === null || currentId === null) return
+    editorRef.current?.applyEdit(replacement, selectionLines(turnToApply.focus))
+    updateTurn(index, { edit: 'applied' })
+    setUndoable({ conversationId: currentId, index })
+    setError(null)
+  }
+
+  /** 撤销某一轮修改。只有它是编辑器里最近的一次改动时面板才会给出这个按钮。 */
+  const undoEdit = (index: number) => {
+    if (currentId === null) return
+    editorRef.current?.undo()
+    updateTurn(index, { edit: 'undone' })
+    setUndoable(null)
+  }
+
   const lines = draft.code.split('\n').length
 
   return (
@@ -201,11 +280,7 @@ export default function App() {
           问 AI · Ctrl+I
         </button>
       </header>
-      <CodeEditor
-        ref={editorRef}
-        initialCode={draft.code}
-        onCodeChange={(code) => setDraft({ code })}
-      />
+      <CodeEditor ref={editorRef} initialCode={draft.code} onCodeChange={handleCodeChange} />
       <footer className="status" data-testid="status">
         {LANGUAGE} · {lines} 行 · {draft.code.length} 字符
         {draftSaveFailed && <span className="status-warning">草稿未保存</span>}
@@ -220,6 +295,9 @@ export default function App() {
           pending={pending}
           reasoning={reasoning}
           focus={focus}
+          mode={mode}
+          onModeChange={setMode}
+          canUndoIndex={undoable?.conversationId === currentId ? undoable.index : null}
           willAttachCode={needsSnapshot(turns, draft.code)}
           codeLines={lines}
           error={error}
@@ -230,6 +308,8 @@ export default function App() {
           onNewConversation={startNewConversation}
           onSelectConversation={selectConversation}
           onDeleteConversation={deleteConversation}
+          onApplyEdit={applyEditNow}
+          onUndoEdit={undoEdit}
         />
       )}
     </div>

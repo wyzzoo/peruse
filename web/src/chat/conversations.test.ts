@@ -11,7 +11,7 @@ import {
 import type { Turn } from './request'
 
 function turn(question: string): Turn {
-  return { question, focus: { kind: 'line', line: 1 }, code: null, answer: '回答' }
+  return { question, focus: { kind: 'line', line: 1 }, code: null, answer: '回答', mode: 'ask' }
 }
 
 function conversation(id: string, questions: string[] = []): Conversation {
@@ -80,6 +80,7 @@ describe('loadConversations', () => {
             focus: { kind: 'selection', startLine: 2, endLine: 5 },
             code: { language: 'rust', text: 'fn main() {}' },
             answer: '回答',
+            mode: 'ask',
           },
         ],
       },
@@ -102,6 +103,47 @@ describe('loadConversations', () => {
         createdAt: 1,
         turns: [{ question: '坏快照', focus: null, code: { language: 'rust' } }],
       },
+    ]
+    const storage = { getItem: () => JSON.stringify({ currentId: null, items }) }
+
+    expect(loadConversations(storage).items.map((item) => item.id)).toEqual(['a'])
+  })
+
+  it('旧版本存的轮次没有 mode，读出来是提问', () => {
+    // 旧版本存的形状：轮次里没有 mode，也没有应用状态。
+    const legacyTurn = { question: '旧轮次', focus: { kind: 'line', line: 1 }, code: null, answer: '回答' }
+    const storage = {
+      getItem: () => JSON.stringify({ currentId: 'a', items: [{ id: 'a', createdAt: 1, turns: [legacyTurn] }] }),
+    }
+
+    const loaded = loadConversations(storage)
+
+    expect(loaded.items[0].turns[0].mode).toBe('ask')
+    expect(loaded.items[0].turns[0].edit).toBeUndefined()
+  })
+
+  it('改代码轮次连同它的应用状态原样读回', () => {
+    const storage = memoryStorage()
+    const items: Conversation[] = [
+      {
+        id: 'a',
+        createdAt: 1,
+        turns: [{ ...turn('生成一个 hello world'), mode: 'edit', edit: 'applied' }],
+      },
+    ]
+    saveConversations(storage, { currentId: 'a', items })
+
+    const loaded = loadConversations(storage).items[0].turns[0]
+    expect(loaded.mode).toBe('edit')
+    expect(loaded.edit).toBe('applied')
+  })
+
+  it('mode 或应用状态的取值不对时，所在的会话被丢掉', () => {
+    const items: unknown[] = [
+      conversation('a', ['好的']),
+      { id: 'b', createdAt: 1, turns: [{ ...turn('坏模式'), mode: 'generate' }] },
+      { id: 'c', createdAt: 1, turns: [{ ...turn('坏状态'), mode: 'edit', edit: 'maybe' }] },
+      { id: 'd', createdAt: 1, turns: [{ ...turn('提问带状态'), edit: 'applied' }] },
     ]
     const storage = { getItem: () => JSON.stringify({ currentId: null, items }) }
 

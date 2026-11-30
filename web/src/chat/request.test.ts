@@ -7,6 +7,7 @@ function answeredTurn(question: string, codeText: string | null): Turn {
     focus: null,
     code: codeText === null ? null : { language: 'rust', text: codeText },
     answer: '回答',
+    mode: 'ask',
   }
 }
 

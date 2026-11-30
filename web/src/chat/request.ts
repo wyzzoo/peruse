@@ -12,6 +12,18 @@ export interface CodeSnapshot {
   text: string
 }
 
+/** 这一轮是提问还是改代码。 */
+export type Mode = 'ask' | 'edit'
+
+/**
+ * 改代码轮次的应用状态；提问轮次没有这个字段。
+ * - `applied`：代码已经改进编辑器。
+ * - `undone`：应用之后又被撤销。
+ * - `unapplied`：没有自动应用（回答期间代码被改过，或回答中途停止），读者可以手动应用。
+ * - `no-code`：模型没有返回代码块。
+ */
+export type EditState = 'applied' | 'undone' | 'unapplied' | 'no-code'
+
 export interface Turn {
   question: string
   focus: Focus | null
@@ -19,12 +31,15 @@ export interface Turn {
   code: CodeSnapshot | null
   /** 已完成轮次的回答；正在回答中的一轮还没有。 */
   answer?: string
+  mode: Mode
+  edit?: EditState
 }
 
 /** 与服务端 `/api/chat` 的请求体一致。 */
 export interface ChatRequest {
   history: Turn[]
   turn: Turn
+  mode: Mode
 }
 
 /** Monaco 的选区；起点和终点重合表示只是光标。 */
