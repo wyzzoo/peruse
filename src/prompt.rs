@@ -43,6 +43,8 @@ pub struct Turn {
     pub code: Option<CodeSnapshot>,
     /// 历史轮次里模型的回答；本轮提问时还没有。
     pub answer: Option<String>,
+    /// 这一轮当初是提问还是改代码。只对历史轮次有意义：当前这一轮以
+    /// `ChatRequest::mode` 为准，因为它同时决定系统提示词，两者不能自相矛盾。
     #[serde(default)]
     pub mode: Mode,
 }
@@ -78,8 +80,13 @@ const EDIT_SYSTEM_PROMPT: &str =
 要求：
 - 只保留达成要求所必需的部分，不加用不到的抽象、错误处理和注释。
 - 优先只用标准库；读者明确要求时才用其他库，并在代码第一行用注释写明需要在 Cargo.toml 里添加的依赖。
-- 保留读者没有要求改动的部分，不要顺手重排或改写。
-- 只输出一个 rust 代码块，代码块之外不要有任何解释。";
+- 不要顺手重排或改写读者没有要求改动的部分。
+- 读者会把你输出的代码原样放进编辑器，所以：
+  - 只输出一个 rust 代码块，代码块之外不要有任何解释。
+  - 代码块里不要带行号、省略号，也不要带只用来说明上下文的无关代码。
+  - 读者让你输出完整文件时，给出完整的文件。
+  - 读者让你替换某几行时，代码块里只放这几行替换后的内容；行数可以和原来不同，保持原有的缩进。
+- 如果要求不清楚或做不到，用一两句话说明原因，不要输出代码块。";
 
 /// 把历史轮次和本轮提问拼成发给模型的消息序列。
 pub fn build_messages(history: &[Turn], turn: &Turn, mode: Mode) -> Vec<Message> {
@@ -387,5 +394,61 @@ mod tests {
 
         assert_eq!(request.mode, Mode::Ask);
         assert_eq!(request.turn.mode, Mode::Ask);
+    }
+
+    #[test]
+    fn edit_prompt_spells_out_what_goes_in_the_code_block() {
+        let request: ChatRequest =
+            serde_json::from_str(r#"{"mode":"edit","history":[],"turn":{"question":"改一下"}}"#)
+                .unwrap();
+
+        let system = build_messages(&request.history, &request.turn, request.mode)[0]
+            .content
+            .clone();
+
+        // 前端会把代码块原样写进编辑器：替换几行时，里面只能放这几行替换后的内容。
+        assert!(system.contains("只放这几行替换后的内容"), "{system}");
+        assert!(system.contains("不要带行号"), "{system}");
+        // 做不到时说明原因，不要硬给一份代码。
+        assert!(system.contains("不要输出代码块"), "{system}");
+    }
+
+    #[test]
+    fn edit_mode_treats_a_cursor_line_as_no_selection() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"mode":"edit","history":[],"turn":{"question":"精简一下","focus":{"kind":"line","line":2}}}"#,
+        )
+        .unwrap();
+
+        let messages = build_messages(&request.history, &request.turn, request.mode);
+
+        assert_eq!(
+            messages[1].content,
+            "【改代码要求】输出完整的文件：精简一下"
+        );
+    }
+
+    #[test]
+    fn the_request_mode_wins_over_the_turns_own_mode() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"mode":"edit","history":[],"turn":{"question":"改一下","mode":"ask"}}"#,
+        )
+        .unwrap();
+
+        let messages = build_messages(&request.history, &request.turn, request.mode);
+
+        assert_eq!(messages[1].content, "【改代码要求】输出完整的文件：改一下");
+    }
+
+    #[test]
+    fn history_turns_saved_without_a_mode_are_questions() {
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"history":[{"question":"之前的问题","answer":"之前的回答"}],"turn":{"question":"现在呢？"}}"#,
+        )
+        .unwrap();
+
+        let messages = build_messages(&request.history, &request.turn, request.mode);
+
+        assert_eq!(messages[1].content, "【问题】之前的问题");
     }
 }
