@@ -27,7 +27,7 @@ export type EditState = 'applied' | 'undone' | 'unapplied' | 'no-code'
 export interface Turn {
   question: string
   focus: Focus | null
-  /** 只在模型认为的代码和编辑器不一致时携带：会话首轮、读者改过代码，或者撤销了一次修改。 */
+  /** 只在编辑器和最近一次发送的代码不一致、或者之后应用了一次修改时携带。 */
   code: CodeSnapshot | null
   /** 已完成轮次的回答；正在回答中的一轮还没有。 */
   answer?: string

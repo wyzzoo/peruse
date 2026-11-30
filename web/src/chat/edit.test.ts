@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  codeKnownToModel,
   extractCode,
   needsSnapshot,
   replacementFor,
@@ -24,8 +23,14 @@ function ask(question: string, codeText: string | null): Turn {
   }
 }
 
-function edit(question: string, answer: string, state: Turn['edit'], focus: Turn['focus'] = null) {
-  return { question, focus, code: null, answer, mode: 'edit', edit: state } as Turn
+function edit(
+  question: string,
+  answer: string,
+  state: Turn['edit'],
+  focus: Turn['focus'] = null,
+  code: Turn['code'] = null,
+) {
+  return { question, focus, code, answer, mode: 'edit', edit: state } as Turn
 }
 
 describe('extractCode', () => {
@@ -69,6 +74,10 @@ describe('extractCode', () => {
       closed: false,
       ambiguous: false,
     })
+  })
+
+  it('闭合围栏前面有不超过三个空格时也算闭合，空格不进代码', () => {
+    expect(extractCode('```rust\nfn main() {}\n   ```\n后面的话。')).toEqual(closed('fn main() {}'))
   })
 
   it('跳过其他语言的代码块，取 rust 代码块', () => {
@@ -203,60 +212,52 @@ describe('resolveEdit', () => {
   })
 })
 
-describe('模型认为的当前代码', () => {
-  const BASE = 'fn a() {\n    1\n}\nfn b() {\n    2\n}\n'
-
-  it('是最近一次发给模型的代码', () => {
-    expect(codeKnownToModel([ask('看看', BASE), ask('追问', null)])).toBe(BASE)
-  })
-
-  it('整份替换被应用后，是替换后的代码', () => {
-    const history = [ask('看看', BASE), edit('重写', '```rust\nfn main() {}\n```', 'applied')]
-
-    expect(codeKnownToModel(history)).toBe('fn main() {}\n')
-  })
-
-  it('只替换选中的行被应用后，是替换后的代码', () => {
-    const history = [
-      ask('看看', BASE),
-      edit('改第 2 行', '```rust\n    99\n```', 'applied', {
-        kind: 'selection',
-        startLine: 2,
-        endLine: 2,
-      }),
-    ]
-
-    expect(codeKnownToModel(history)).toBe('fn a() {\n    99\n}\nfn b() {\n    2\n}\n')
-  })
-
-  it('改代码被撤销、没有应用、或者没有代码时，模型认为的代码不变', () => {
-    for (const state of ['undone', 'unapplied', 'no-code'] as const) {
-      const history = [ask('看看', BASE), edit('重写', '```rust\nfn main() {}\n```', state)]
-
-      expect(codeKnownToModel(history)).toBe(BASE)
-    }
-  })
-
-  it('还没发过代码时是 undefined', () => {
-    expect(codeKnownToModel([ask('看看', null)])).toBeUndefined()
-  })
-})
-
 describe('needsSnapshot', () => {
+  const BASE = 'fn a() {\n    1\n}\n'
+
   it('会话首轮要带整份代码', () => {
     expect(needsSnapshot([], 'let a = 1')).toBe(true)
   })
 
-  it('代码和模型认为的一致时不再重复带', () => {
-    expect(needsSnapshot([ask('第一问', 'let a = 1'), ask('追问', null)], 'let a = 1')).toBe(false)
+  it('代码和最近一次发送的相同，期间也没有应用过修改时不再重复带', () => {
+    const history = [
+      ask('第一问', BASE),
+      ask('追问', null),
+      edit('没给代码', '我需要更多信息。', 'no-code'),
+    ]
+
+    expect(needsSnapshot(history, BASE)).toBe(false)
   })
 
-  it('代码和模型认为的不一致时带上：读者改过，或者把一次修改撤销了回去', () => {
-    const history = [ask('第一问', 'let a = 1'), edit('改成 2', '```rust\nlet a = 2;\n```', 'applied')]
+  it('读者改过代码时带上', () => {
+    expect(needsSnapshot([ask('第一问', BASE), ask('追问', null)], `${BASE}// 改过\n`)).toBe(true)
+  })
 
-    expect(needsSnapshot(history, 'let a = 2;\n')).toBe(false)
-    // 读者用 Ctrl+Z 撤销：代码回到了上次发送时的样子，但模型以为已经是改过的。
-    expect(needsSnapshot(history, 'let a = 1')).toBe(true)
+  it('应用了一次修改之后带上：模型只见过代码块，需要带行号的完整代码', () => {
+    const history = [ask('第一问', BASE), edit('重写', '```rust\nfn main() {}\n```', 'applied')]
+
+    expect(needsSnapshot(history, 'fn main() {}\n')).toBe(true)
+    // 发过一次之后就不用再发。
+    expect(needsSnapshot([...history, ask('追问', 'fn main() {}\n')], 'fn main() {}\n')).toBe(false)
+  })
+
+  it('修改被撤销或没有应用时不带：模型从历史里就知道代码没变', () => {
+    for (const state of ['undone', 'unapplied'] as const) {
+      const history = [ask('第一问', BASE), edit('重写', '```rust\nfn main() {}\n```', state)]
+
+      expect(needsSnapshot(history, BASE)).toBe(false)
+    }
+  })
+
+  it('在编辑器里按 Ctrl+Z 撤销时带上：代码回到了上次发送的样子，但那次修改仍记为已应用', () => {
+    const snapshot = { language: 'rust', text: BASE }
+    const history = [ask('第一问', BASE), edit('重写', '```rust\nfn main() {}\n```', 'applied')]
+
+    expect(needsSnapshot(history, BASE)).toBe(true)
+    // 会话第一轮就是改代码时，快照和修改在同一轮。
+    expect(needsSnapshot([edit('重写', '```rust\nfn main() {}\n```', 'applied', null, snapshot)], BASE)).toBe(
+      true,
+    )
   })
 })
 

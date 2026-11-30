@@ -11,8 +11,8 @@ export interface ExtractedCode {
 }
 
 // 一个代码块：开头的围栏和可选的语言标注，到行首的闭合围栏或回答末尾为止。
-// 闭合围栏必须在行首：代码中间出现三个反引号（比如字符串字面量）不算结束。
-const CODE_BLOCK = /```([^\r\n]*)\r?\n([\s\S]*?)(^```[ \t]*$|(?![\s\S]))/gm
+// 闭合围栏必须在行首（前面最多三个空格，同 Markdown）：代码中间出现三个反引号（比如字符串字面量）不算结束。
+const CODE_BLOCK = /```([^\r\n]*)\r?\n([\s\S]*?)(^[ \t]{0,3}```[ \t]*$|(?![\s\S]))/gm
 
 /** 围栏的语言标注是不是 rust。大小写和附加选项（如 `rust,no_run`）不影响。 */
 const RUST_TAG = /^rust(?:[\s,]|$)/i
@@ -103,39 +103,12 @@ export function selectionLines(focus: Focus | null): { startLine: number; endLin
 }
 
 /**
- * 模型认为的当前代码：最近一次发给它的代码，加上之后应用了的每一次修改。
- * 被撤销、没有应用、没有代码的修改不改变它。
- */
-export function codeKnownToModel(history: Turn[]): string | undefined {
-  let known: string | undefined
-  for (const turn of history) {
-    if (turn.code !== null) known = turn.code.text
-    if (turn.mode !== 'edit' || turn.edit !== 'applied') continue
-    const lines = selectionLines(turn.focus)
-    const replacement = replacementFor(turn.answer ?? '', lines === null)
-    if (replacement === null) continue
-    known = lines === null ? replacement : replaceLines(known, lines, replacement)
-  }
-  return known
-}
-
-/** 把 `lines` 指定的几行换成 `replacement`；没有代码可改或行号越界时原样返回。 */
-function replaceLines(
-  code: string | undefined,
-  lines: { startLine: number; endLine: number },
-  replacement: string,
-): string | undefined {
-  if (code === undefined) return undefined
-  const rows = code.split('\n')
-  if (lines.startLine < 1 || lines.endLine > rows.length) return code
-  rows.splice(lines.startLine - 1, lines.endLine - lines.startLine + 1, replacement)
-  return rows.join('\n')
-}
-
-/**
- * 整份代码只在模型认为的代码和编辑器不一致时才随请求带上：既不重复计费，行号也能和读者看到的一致。
- * 读者改过代码、或者在编辑器里撤销了一次修改，都会让两者不一致。
+ * 整份代码在这两种情况下随请求带上：编辑器和最近一次发送的代码不一致（读者改过，或者撤销了一次修改）；
+ * 或者最近一次发送代码的那一轮或之后应用了一次修改——修改后的代码模型只见过代码块，
+ * 追问“第 N 行”需要带行号的完整版本。
  */
 export function needsSnapshot(history: Turn[], codeText: string): boolean {
-  return codeKnownToModel(history) !== codeText
+  const lastSent = history.findLastIndex((turn) => turn.code !== null)
+  if (history[lastSent]?.code?.text !== codeText) return true
+  return history.slice(lastSent).some((turn) => turn.mode === 'edit' && turn.edit === 'applied')
 }

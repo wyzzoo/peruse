@@ -57,9 +57,10 @@ test('改代码：没选中时用生成的代码替换整份代码，Ctrl+Z 一�
   await requestEdit(page, '生成一个最简的 hello world')
 
   // 发给模型的是“改代码”的要求，不是提问。首轮会带上完整代码，要求在消息末尾。
-  const sent = lastUserMessage(mockLlm) ?? ''
-  expect(sent).toContain('```rust\n   1| fn main() {')
-  expect(sent.endsWith('【改代码要求】输出完整的文件：生成一个最简的 hello world')).toBe(true)
+  await expect.poll(() => lastUserMessage(mockLlm) ?? '').toContain('```rust\n   1| fn main() {')
+  expect(lastUserMessage(mockLlm)?.endsWith('【改代码要求】输出完整的文件：生成一个最简的 hello world')).toBe(
+    true,
+  )
   await expect.poll(() => editorText(page)).toBe(generated.trimEnd())
   await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
 
@@ -254,6 +255,28 @@ test('改代码：代码里出现三个反引号时不会被截断', async ({ pa
   await waitForAnswer(page)
 
   await expect.poll(() => editorText(page)).toBe(generated.trimEnd())
+})
+
+test('改代码：修改应用之后继续提问，会带上带行号的新代码', async ({ page, peruse, mockLlm }) => {
+  mockLlm.respond = () => codeAnswer('fn main() {}\n')
+  await page.goto(peruse.url)
+  await page.locator('.view-line').first().click()
+
+  await requestEdit(page, '精简一下')
+  await waitForAnswer(page)
+  await expect.poll(() => editorText(page)).toBe('fn main() {}')
+
+  // 模型只见过替换的代码块，追问“第 N 行”需要带行号的完整代码。
+  await expect(page.getByTestId('context-card')).toContainText('附带完整代码')
+  await page.getByRole('radio', { name: '提问' }).click()
+  await page.getByTestId('question-input').fill('讲讲这段代码')
+  await page.keyboard.press('Enter')
+  await waitForAnswer(page)
+
+  expect(mockLlm.requests).toHaveLength(2)
+  const followUp = mockLlm.requests[1] as UpstreamRequest
+  expect(followUp.messages[3].content).toContain('代码有了改动，下面是最新的完整代码，以此为准。')
+  expect(followUp.messages[3].content).toContain('   1| fn main() {}')
 })
 
 test('改代码：在面板里撤销修改后继续提问，不重复发送代码', async ({ page, peruse, mockLlm }) => {

@@ -114,7 +114,7 @@ export default function App() {
       const turn: Turn = {
         question,
         focus,
-        // 模型认为的代码和编辑器里的不一致时（读者改过，或者撤销了一次修改）才重发整份代码。
+        // 编辑器和最近一次发送的代码不一致，或者之后应用了一次修改时，才重发整份代码。
         code: needsSnapshot(turns, code) ? { language: LANGUAGE, text: code } : null,
         mode,
       }

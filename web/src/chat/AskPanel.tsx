@@ -21,7 +21,7 @@ interface AskPanelProps {
   focus: Focus | null
   /** “提问”让模型解释代码，“改代码”让模型只输出代码并应用到编辑器。 */
   mode: Mode
-  /** 下一问是否会把整份代码再发一次（首轮，或代码改过）。 */
+  /** 下一问是否会把整份代码再发一次（首轮，代码和上次发送的不一致，或者之后应用了一次修改）。 */
   willAttachCode: boolean
   codeLines: number
   error: string | null
