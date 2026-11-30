@@ -300,6 +300,8 @@ test('改代码：代码块带着缩进时（比如放在列表项里），去�
   await waitForAnswer(page)
 
   await expect.poll(() => editorText(page)).toBe('fn main() {\n    println!("hi");\n}')
+  // 去掉缩进后的代码和初始代码相同，所以还要确认这一次确实被当成修改应用了。
+  await expect(page.getByTestId('edit-state')).toHaveText('已修改代码')
 })
 
 test('改代码：在面板里撤销修改后继续提问，不重复发送代码', async ({ page, peruse, mockLlm }) => {

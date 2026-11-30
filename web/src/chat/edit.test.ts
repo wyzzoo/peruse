@@ -96,6 +96,15 @@ describe('extractCode', () => {
     expect(extractCode('修改如下：```rust\nfn main() {}\n```')).toBeNull()
   })
 
+  it('开头的围栏前有四个空格或制表符时不算代码块', () => {
+    expect(extractCode('    ```rust\n    fn main() {}\n    ```')).toBeNull()
+    expect(extractCode('\t```rust\nfn main() {}\n```')).toBeNull()
+  })
+
+  it('带缩进的代码块用 Windows 换行时也照样去掉缩进', () => {
+    expect(extractCode('  ```rust\r\n  fn main() {}\r\n  ```')).toEqual(closed('fn main() {}'))
+  })
+
   it('跳过其他语言的代码块，取 rust 代码块', () => {
     const answer = '```toml\nlibc = "0.2"\n```\n\n```rust\nuse libc::*;\n```'
 
