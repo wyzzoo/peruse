@@ -25,8 +25,10 @@ export function ViewsPanel({ code, onClose }: ViewsPanelProps) {
     if (entry && entry.code === code) {
       // 缓存命中：上一个请求的收尾被取消跳过了，这里把状态复位，
       // 不然“编译中”会一直挂着，“刷新”也点不了；顺带清掉属于别的视图的失败提示。
-      if (busyView === selected) setBusyView(null)
-      if (failure !== null) setFailure(null)
+      // 用函数式更新拿当前值：这两个 state 不能进依赖数组——这个 effect 自己会写它们，
+      // 进了依赖就会自我重触发（每次编译发两个请求，失败时无限重试）。
+      setBusyView((busy) => (busy === selected ? null : busy))
+      setFailure((current) => (current === null ? current : null))
       return
     }
     let cancelled = false
@@ -49,8 +51,7 @@ export function ViewsPanel({ code, onClose }: ViewsPanelProps) {
       cancelled = true
       clearTimeout(timer)
     }
-    // busyView 和 failure 在缓存命中的分支里读取并复位，也要进依赖。
-  }, [selected, code, entries, busyView, failure])
+  }, [selected, code, entries])
 
   const refresh = () => {
     // 丢掉全部缓存：选中的视图会重新编译，别的视图切到时再编。

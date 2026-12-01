@@ -102,6 +102,25 @@ test('编译器视图：和问 AI 面板互斥，打开一个收起另一个', a
   await expect(page.getByTestId('views-panel')).toBeVisible()
 })
 
+test('编译器视图：一次编译只发一次请求', async ({ page, peruse }) => {
+  // 依赖数组写错时（effect 依赖自己写的 state），每次编译会先发一个
+  // 被丢弃的请求、300ms 后再发一个生效的。数一数就知道。
+  let rustcRequests = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/rustc')) {
+      rustcRequests += 1
+    }
+  })
+
+  await page.goto(peruse.url)
+  await page.getByRole('button', { name: '编译器视图' }).click()
+  await expect(page.getByTestId('view-output')).toContainText('pub fn f() {}')
+  // 给可能晚到的重复请求留出时间，再确认没有第二个。
+  await page.waitForTimeout(1000)
+
+  expect(rustcRequests).toBe(1)
+})
+
 test('编译器视图：Esc 收起面板', async ({ page, peruse }) => {
   await page.goto(peruse.url)
   await page.getByRole('button', { name: '编译器视图' }).click()
