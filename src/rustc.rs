@@ -140,12 +140,17 @@ async fn run_in(dir: &Path, code: &str, view: View) -> Result<RustcOutcome, Stri
     })
     .await;
 
+    // 出错和超时都一样：杀掉、等它真的退出再返回。不然紧接着的删目录会失败——
+    // 子进程的当前工作目录就是临时目录，目录句柄没释放前 Windows 不让删。
     let status = match finished {
         Ok(Ok(status)) => status,
-        Ok(Err(error)) => return Err(format!("等待 rustc 结束失败：{error}")),
+        Ok(Err(error)) => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(format!("等待 rustc 结束失败：{error}"));
+        }
         Err(_) => {
             let _ = child.start_kill();
-            // 等进程真的退出再返回：不然紧接着的删目录会因为它还握着 input.rs 而失败。
             let _ = child.wait().await;
             return Err(
                 "编译超时（20 秒），已停止。试试更短的代码，或先用 AI 帮你缩小问题。".to_string(),
