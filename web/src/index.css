@@ -452,3 +452,89 @@ button {
 .hljs-title.class_ {
   color: #e5c07b;
 }
+
+/* 编译器视图面板：和问 AI 面板同一种右侧覆盖层。 */
+.views-panel {
+  position: absolute;
+  top: 41px;
+  right: 0;
+  bottom: 25px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 80vw);
+  background: #1b1b1f;
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.views-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.views-tab {
+  padding: 4px 12px;
+  background: none;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+}
+
+.views-tab:hover {
+  color: var(--fg);
+}
+
+.views-tab[aria-selected='true'] {
+  color: var(--fg);
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.views-refresh {
+  margin-left: auto;
+  padding: 2px 8px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.views-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.views-output {
+  margin: 0;
+  white-space: pre;
+  font: 12px/1.6 ui-monospace, Consolas, 'Courier New', monospace;
+}
+
+.views-output-error {
+  color: #e06c75;
+}
+
+.views-error-note,
+.views-failure {
+  margin: 0 0 8px;
+  color: #e06c75;
+}
+
+.views-failure {
+  color: var(--muted);
+}
+
+/* 顶栏有两个右侧按钮：右推的活儿交给前一个，两个按钮之间用 topbar 的 gap。 */
+.views-toggle + .ask-toggle {
+  margin-left: 0;
+}

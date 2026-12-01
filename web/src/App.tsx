@@ -19,6 +19,7 @@ import {
 import { LANGUAGE, type Focus, type Mode, type Turn } from './chat/request'
 import { currentToken } from './chat/token'
 import { loadDraft, openStorage, saveDraft, type Draft } from './draft'
+import { ViewsPanel } from './views/ViewsPanel'
 
 const EMPTY_DRAFT: Draft = { code: '' }
 const NO_TURNS: Turn[] = []
@@ -50,6 +51,8 @@ export default function App() {
   const editorRef = useRef<CodeEditorHandle>(null)
   const abortRef = useRef<AbortController | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  // 编译器视图面板独立于问 AI 面板；面板自身持有视图结果，关闭即丢。
+  const [viewsOpen, setViewsOpen] = useState(false)
   // 每呼出一次加一：面板开着时再呼出不会重新挂载，靠它让提问框重新拿到键盘焦点。
   const [openCount, setOpenCount] = useState(0)
   const [focus, setFocus] = useState<Focus | null>(null)
@@ -287,6 +290,13 @@ export default function App() {
         <span className="brand">peruse</span>
         <button
           type="button"
+          className="ask-toggle views-toggle"
+          onClick={() => setViewsOpen((open) => !open)}
+        >
+          编译器视图
+        </button>
+        <button
+          type="button"
           className="ask-toggle"
           onClick={panelOpen ? () => setPanelOpen(false) : openPanel}
         >
@@ -325,6 +335,7 @@ export default function App() {
           onUndoEdit={undoEdit}
         />
       )}
+      {viewsOpen && <ViewsPanel code={draft.code} onClose={() => setViewsOpen(false)} />}
     </div>
   )
 }
