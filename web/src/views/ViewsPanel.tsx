@@ -22,7 +22,13 @@ export function ViewsPanel({ code, onClose }: ViewsPanelProps) {
 
   useEffect(() => {
     const entry = entries[selected]
-    if (entry && entry.code === code) return
+    if (entry && entry.code === code) {
+      // 缓存命中：上一个请求的收尾被取消跳过了，这里把状态复位，
+      // 不然“编译中”会一直挂着，“刷新”也点不了；顺带清掉属于别的视图的失败提示。
+      if (busyView === selected) setBusyView(null)
+      if (failure !== null) setFailure(null)
+      return
+    }
     let cancelled = false
     // 面板开着时读者会连续打字：防抖合并，别每个键都跑一次 rustc。
     const timer = setTimeout(() => {
@@ -43,7 +49,8 @@ export function ViewsPanel({ code, onClose }: ViewsPanelProps) {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [selected, code, entries])
+    // busyView 和 failure 在缓存命中的分支里读取并复位，也要进依赖。
+  }, [selected, code, entries, busyView, failure])
 
   const refresh = () => {
     // 丢掉全部缓存：选中的视图会重新编译，别的视图切到时再编。

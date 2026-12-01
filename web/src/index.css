@@ -524,13 +524,13 @@ button {
   color: #e06c75;
 }
 
-.views-error-note,
-.views-failure {
+.views-error-note {
   margin: 0 0 8px;
   color: #e06c75;
 }
 
 .views-failure {
+  margin: 0 0 8px;
   color: var(--muted);
 }
 

@@ -67,6 +67,41 @@ test('编译器视图：改了代码后自动重新编译，也可以手动刷�
   await expect(page.getByTestId('view-output')).toContainText('// eight')
 })
 
+test('编译器视图：编译中把代码改回原样，视图不卡在“编译中”', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
+  await page.getByRole('button', { name: '编译器视图' }).click()
+  // LLVM IR 编译最慢，给“编译中改回去”留出时间窗口。
+  await page.getByRole('tab', { name: 'LLVM IR' }).click()
+  await expect(page.getByTestId('view-output')).toContainText('define')
+
+  // 行尾追加注释触发重新编译；等“编译中”出现，再用退格精确还原到缓存版本。
+  await page.locator('.view-lines').click({ position: { x: 60, y: 55 } })
+  await page.keyboard.press('End')
+  await page.keyboard.type(' // x')
+  await expect(page.getByTestId('views-busy')).toBeVisible()
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace')
+
+  // 缓存命中：编译中消失，输出还在（而不是永远卡住、刷新也点不了）。
+  await expect(page.getByTestId('views-busy')).toHaveCount(0)
+  await expect(page.getByTestId('view-output')).toContainText('define')
+})
+
+test('编译器视图：和问 AI 面板互斥，打开一个收起另一个', async ({ page, peruse }) => {
+  await page.goto(peruse.url)
+  await page.getByRole('button', { name: '编译器视图' }).click()
+  await expect(page.getByTestId('views-panel')).toBeVisible()
+
+  await page.getByRole('button', { name: /问 AI/ }).click()
+
+  // 两个面板位置完全相同，同时开只会互相盖住；互斥更可预测。
+  await expect(page.getByTestId('views-panel')).toHaveCount(0)
+  await expect(page.getByTestId('ask-panel')).toBeVisible()
+
+  await page.getByRole('button', { name: '编译器视图' }).click()
+  await expect(page.getByTestId('ask-panel')).toHaveCount(0)
+  await expect(page.getByTestId('views-panel')).toBeVisible()
+})
+
 test('编译器视图：Esc 收起面板', async ({ page, peruse }) => {
   await page.goto(peruse.url)
   await page.getByRole('button', { name: '编译器视图' }).click()

@@ -94,6 +94,8 @@ export default function App() {
     setError(null)
     setPanelOpen(true)
     setOpenCount((count) => count + 1)
+    // 两个面板位置完全相同，同时开只会互相盖住；开一个收起另一个。
+    setViewsOpen(false)
   }, [])
 
   // 在捕获阶段拦下 Ctrl+I，Monaco 自己的快捷键不会先吃到它。
@@ -291,7 +293,11 @@ export default function App() {
         <button
           type="button"
           className="ask-toggle views-toggle"
-          onClick={() => setViewsOpen((open) => !open)}
+          onClick={() => {
+            const next = !viewsOpen
+            setViewsOpen(next)
+            if (next) setPanelOpen(false)
+          }}
         >
           编译器视图
         </button>
