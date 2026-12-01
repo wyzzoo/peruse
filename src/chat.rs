@@ -30,11 +30,28 @@ pub struct AppState {
     pub http: reqwest::Client,
 }
 
-/// 把聊天接口挂到路由上；静态文件由调用方作为兜底服务接在后面。
+/// 把 API 挂到路由上；静态文件由调用方作为兜底服务接在后面。
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/chat", post(handler))
+        .route("/api/rustc", post(crate::rustc::handler))
         .with_state(state)
+}
+
+/// 校验前端带回的启动令牌；不匹配时返回要直接发回的 401 响应。
+pub(crate) fn ensure_token(headers: &HeaderMap, token: &str) -> Result<(), Response> {
+    let expected = format!("Bearer {token}");
+    let presented = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    if presented == Some(expected.as_str()) {
+        Ok(())
+    } else {
+        Err(error_response(
+            StatusCode::UNAUTHORIZED,
+            "令牌无效：请从 peruse 启动时打开的地址访问。",
+        ))
+    }
 }
 
 async fn handler(
@@ -42,15 +59,8 @@ async fn handler(
     headers: HeaderMap,
     Json(request): Json<ChatRequest>,
 ) -> Response {
-    let expected = format!("Bearer {}", state.token);
-    let presented = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok());
-    if presented != Some(expected.as_str()) {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "令牌无效：请从 peruse 启动时打开的地址访问。",
-        );
+    if let Err(response) = ensure_token(&headers, &state.token) {
+        return response;
     }
     // 配置不可用时编辑器照常可用，只是提问会被明确拒绝，并告诉读者原因。
     let llm = match &state.llm {
@@ -140,7 +150,7 @@ pub fn new_http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 /// 与 OpenAI 兼容接口的错误形状一致，前端只需按一种格式解析。
-fn error_response(status: StatusCode, message: &str) -> Response {
+pub(crate) fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": { "message": message } }))).into_response()
 }
 

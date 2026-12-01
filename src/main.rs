@@ -2,6 +2,7 @@ mod chat;
 mod cli;
 mod config;
 mod prompt;
+mod rustc;
 
 use std::path::{Path, PathBuf};
 
