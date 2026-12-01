@@ -101,7 +101,8 @@ async fn run_in(dir: &Path, code: &str, view: View) -> Result<RustcOutcome, Stri
         .args(rustc_arguments(view))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // 只给 rustc 及其工具链必需的环境：贴进来的代码可能用 env!() 读环境变量，不把读者的环境带进去。
+        // 只给 rustc 及其工具链必需的环境。注意这不是沙箱：下面白名单里的变量（HOME、
+        // RUSTUP_HOME 等）仍能被贴进来的代码用 env!() 读到并嵌进输出；其余环境变量不可见。
         // RUSTC_BOOTSTRAP 让 -Z 参数在稳定版 rustc 上也能用；PATH 里常见的 rustc 是 rustup 的
         // 垫片，没有 RUSTUP_HOME/CARGO_HOME/HOME 它不知道该跑哪个工具链。
         .env_clear()
@@ -144,6 +145,8 @@ async fn run_in(dir: &Path, code: &str, view: View) -> Result<RustcOutcome, Stri
         Ok(Err(error)) => return Err(format!("等待 rustc 结束失败：{error}")),
         Err(_) => {
             let _ = child.start_kill();
+            // 等进程真的退出再返回：不然紧接着的删目录会因为它还握着 input.rs 而失败。
+            let _ = child.wait().await;
             return Err(
                 "编译超时（20 秒），已停止。试试更短的代码，或先用 AI 帮你缩小问题。".to_string(),
             );
